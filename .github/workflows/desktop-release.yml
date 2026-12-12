@@ -68,8 +68,8 @@ jobs:
             process.env.RELEASE_CHANNEL, process.env.MAC_SIGNED === "true")'
       - name: Require matching release versions
         run: |
-          uv run python -c "import json; from freehand import __version__; \
-          assert __version__ == json.load(open('desktop/package.json'))['version'], \
+          uv run python -c "import json; from freehand import __version__, versioning; \
+          assert __version__ == versioning.pep440(json.load(open('desktop/package.json'))['version']), \
           'Set matching CLI and desktop release versions before publishing'"
       - name: Require macOS signing credentials
         if: runner.os == 'macOS' && !inputs.allow_unsigned
