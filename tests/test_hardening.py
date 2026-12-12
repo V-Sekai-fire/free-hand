@@ -521,3 +521,8 @@ def test_session_context_hooks_print_into_the_first_message_context(tmp_path):
     assert event["event"] == "session_context" and event["prompt"] == "fix the timeout"
     assert "<hook_context>" not in session.context_block(tmp_path)        # no prompt: the hooks do not run
 
+
+
+def test_without_session_context_hooks_the_first_message_is_unchanged(tmp_path):
+    # what the model sees changes only when the person sets a hook, so benchmark runs see the same first message
+    assert session.context_block(tmp_path, prompt="fix the timeout") == session.context_block(tmp_path)
