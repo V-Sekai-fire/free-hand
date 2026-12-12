@@ -5,11 +5,14 @@ Hooks let the person wire notifications, audit logs or policy checks without cha
     {"hooks": {
         "pre_bash":  [{"command": "~/.freehand/hooks/check.sh", "timeout_s": 10}],
         "post_bash": ["~/.freehand/hooks/log.sh"],
-        "post_turn": ["~/.freehand/hooks/notify.sh"]
+        "post_turn": ["~/.freehand/hooks/notify.sh"],
+        "session_context": ["~/.freehand/hooks/recall.sh"]
     }}
 
 Each hook receives a JSON event object on stdin. A non-zero exit from `pre_bash` blocks the command and returns its
 stderr (or stdout) to the model as the refusal reason; other hooks are observational and never fail a turn.
+`session_context` runs once, on a session's first message (the event carries it as "prompt"): what a hook prints on
+stdout with exit status 0 is added to that message's context block, so a hook can bring in notes or recalled memory.
 Freehand waits for the hook command itself; processes it starts in the background keep running after it exits.
 """
 from __future__ import annotations
@@ -22,9 +25,10 @@ from typing import Any
 
 from freehand import session
 
-EVENTS = ("on_session_start", "pre_bash", "post_bash", "post_turn")
+EVENTS = ("on_session_start", "pre_bash", "post_bash", "post_turn", "session_context")
 DEFAULT_TIMEOUT_S = 15.0
 MAX_TIMEOUT_S = 120.0
+CONTEXT_MAX_CHARS = 16000      # all session_context hooks together: room for notes, not a second AGENTS.md
 
 
 def configured(event: str) -> list[dict[str, Any]]:
@@ -95,6 +99,39 @@ def run_event(event: str, payload: dict[str, Any], cwd: Path | None = None, *, b
         if blocking and done.returncode != 0:
             return reason or f"hook exited with status {done.returncode}"
     return None
+
+
+def context(payload: dict[str, Any], cwd: Path | None = None) -> str:
+    """What the `session_context` hooks print for a session's first message, joined and capped. A hook that fails,
+    times out or prints nothing adds nothing, and never stops the message."""
+    specs = configured("session_context")
+    if not specs:
+        return ""
+    body = (json.dumps({"event": "session_context", **payload}, ensure_ascii=False) + "\n").encode("utf-8")
+    texts: list[str] = []
+    for spec in specs:
+        try:
+            with tempfile.TemporaryFile() as stdin, \
+                    tempfile.TemporaryFile() as stdout, \
+                    tempfile.TemporaryFile() as stderr:
+                stdin.write(body)
+                stdin.seek(0)
+                done = subprocess.run(
+                    spec["command"], shell=True, stdin=stdin, stdout=stdout, stderr=stderr,
+                    timeout=spec["timeout_s"], cwd=str(cwd) if cwd and cwd.is_dir() else None,
+                )
+                if done.returncode != 0:
+                    continue
+                stdout.seek(0)
+                text = stdout.read(CONTEXT_MAX_CHARS * 4).decode("utf-8", "replace").strip()
+        except (subprocess.TimeoutExpired, OSError):
+            continue
+        if text:
+            texts.append(text)
+    joined = "\n\n".join(texts)
+    if len(joined) > CONTEXT_MAX_CHARS:
+        joined = joined[:CONTEXT_MAX_CHARS] + "\n…[truncated]"
+    return joined
 
 
 def attach(agent: Any, session_dir: Path, cwd: Path) -> None:

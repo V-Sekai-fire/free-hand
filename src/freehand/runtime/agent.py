@@ -23,6 +23,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import errno
+import functools
 import getpass
 import hashlib
 import http.client
@@ -296,6 +297,99 @@ def tool_specs(user: str = "root") -> list[dict[str, Any]]:
     return specs
 
 
+# What PID 1 says about the service manager. Not a whitelist: a PID 1 missing here is still named to the model as
+# this system's own manager; only a shell or a container shim as PID 1 means there is none.
+_INIT_MANAGERS = {
+    "systemd": "systemd: a Type=oneshot unit for a job that ends, a service unit for one that stays up, a podman "
+               "quadlet for a container",
+    "launchd": "launchd: a LaunchAgent or LaunchDaemon plist, with KeepAlive for one that stays up",
+    "openrc-init": "OpenRC: an /etc/init.d script started with rc-service",
+    "runit": "runit: a service directory with a run script, controlled with sv",
+    "s6-svscan": "s6: a service directory, controlled with s6-svc or s6-rc",
+    "dinit": "dinit: a service description, controlled with dinitctl",
+    "shepherd": "GNU Shepherd: a service, controlled with herd",
+}
+_NOT_A_MANAGER = {"sh", "bash", "dash", "ash", "zsh", "sleep", "tini", "dumb-init", "docker-init", "catatonit",
+                  "conmon", "s6-overlay-suexec", "pause"}
+
+
+def _pid1_name() -> str:
+    """The basename of PID 1's command, or "" where there is no such thing to read (Windows) or it cannot be read."""
+    try:
+        with open("/proc/1/comm", encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        pass
+    try:
+        out = subprocess.run(["ps", "-o", "comm=", "-p", "1"], capture_output=True, text=True, timeout=3).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return os.path.basename(out.strip().split("\n")[0].strip())
+
+
+def service_manager(platform: str | None = None, pid1: str | None = None, container: bool | None = None,
+                    has: Callable[[str], bool] | None = None) -> str:
+    """This system's service manager, described for the model, or "" when there is none to use. Found from what runs
+    here (PID 1 and the control commands on PATH), so an init system this list does not know is still named."""
+    platform = platform or sys.platform
+    # Godot's export platforms that run (or may run) Freehand inside an app: their "service" is the OS's task API,
+    # reached through the host app, not a unit a shell command can install.
+    if platform in ("ios", "ipados", "tvos", "watchos", "visionos"):
+        return ("the host app's BGTaskScheduler: a BGProcessingTask for a job that ends; the OS gives apps no daemon, "
+                "so one that must stay up needs the app in the foreground")
+    if platform in ("emscripten", "wasi"):
+        return ("the page's workers: a Web Worker for a job that ends, a Service Worker for one that stays up while "
+                "the browser keeps it")
+    has = has or (lambda name: bool(shutil.which(name)) or os.path.exists(name))
+    if platform == "android" or "com.termux" in os.environ.get("PREFIX", ""):
+        # Android's own init is closed to apps; Termux's termux-services runs runit under the app
+        if has("sv-enable"):
+            return ("termux-services (runit): a service directory in $PREFIX/var/service, controlled with sv and "
+                    "sv-enable; termux-job-scheduler for a job that ends")
+        return ("the host app's WorkManager or JobScheduler: a one-time work request for a job that ends, a "
+                "foreground service for one that stays up")
+    if platform in ("win32", "cygwin", "msys"):
+        return ("the Windows Service Control Manager: a scheduled task (schtasks) for a job that ends, a service "
+                "(sc.exe or New-Service) for one that stays up")
+    pid1 = _pid1_name() if pid1 is None else pid1
+    if container is None:
+        container = os.path.exists("/.dockerenv") or os.path.exists("/run/.containerenv")
+    name = pid1.lower()
+    if name in _INIT_MANAGERS:
+        return _INIT_MANAGERS[name]
+    if name in ("init", "svc.startd") and has("svcadm"):
+        return "SMF: a service manifest, controlled with svcadm"
+    if name == "init":
+        if has("rc-service"):
+            return _INIT_MANAGERS["openrc-init"]
+        if has("rcctl"):
+            return "rc.d: an /etc/rc.d script, enabled and started with rcctl"
+        if has("/etc/rc.d") and has("service"):
+            return "rc.d: an /etc/rc.d script run through daemon(8), controlled with service"
+        if has("initctl") and has("/etc/init"):
+            return "Upstart: a job file in /etc/init, controlled with initctl"
+        if has("/etc/init.d"):
+            return "SysV init: an /etc/init.d script, controlled with service or the script itself"
+    if not name or name in _NOT_A_MANAGER or (container and name not in _INIT_MANAGERS):
+        return ""
+    return f"the one PID 1 runs (PID 1 here is {pid1}): its own kind of service for this job"
+
+
+@functools.lru_cache(maxsize=1)
+def keep_running_hint() -> str:
+    """How a job that outlives one command should run here: as a job of this system's service manager, so it is
+    named, logged and restartable; nohup only where there is none."""
+    return hint_for(service_manager())
+
+
+def hint_for(manager: str) -> str:
+    fallback = "start it detached and log to a file: nohup CMD > LOG 2>&1 &  then read LOG later."
+    if not manager:
+        return "For a job that should keep running, " + fallback
+    return (f"For a job that should keep running, prefer this system's service manager, {manager}; read its log "
+            f"later. Where that is not possible, {fallback}")
+
+
 def _tool_specs(user: str) -> list[dict[str, Any]]:
     return [
     {
@@ -303,8 +397,8 @@ def _tool_specs(user: str) -> list[dict[str, Any]]:
         "name": "bash",
         "description": (
             f"Run a bash command (bash -lc) as {user} in the workdir from config.json. Returns combined stdout+stderr and the "
-            "exit code; the process group is killed after timeout_s seconds (default from config.json). For a job that "
-            "should keep running, start it detached and log to a file: nohup CMD > LOG 2>&1 &  then read LOG later."
+            "exit code; the process group is killed after timeout_s seconds (default from config.json). "
+            + keep_running_hint()
         ),
         "parameters": {
             "type": "object",
