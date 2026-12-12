@@ -10,18 +10,28 @@ from pathlib import Path
 import pytest
 
 import freehand
-from freehand import cli
+from freehand import cli, versioning
 from freehand.runtime import agent
 
 
 def test_runtime_and_desktop_versions_match_the_package():
+    # npm holds the Go pseudo-version; Python holds its PEP 440 form (RFD66606-2312)
     assert agent.VERSION == freehand.__version__
     desktop = Path(__file__).resolve().parents[1] / "desktop"
     package = json.loads((desktop / "package.json").read_text())
     lock = json.loads((desktop / "package-lock.json").read_text())
-    assert package["version"] == freehand.__version__
-    assert lock["version"] == freehand.__version__
-    assert lock["packages"][""]["version"] == freehand.__version__
+    assert lock["version"] == package["version"] == lock["packages"][""]["version"]
+    assert versioning.pep440(package["version"]) == freehand.__version__
+
+
+def test_a_go_pseudo_version_has_the_pulumi_pep440_form():
+    from packaging.version import Version
+    assert versioning.pep440("0.0.0-20261209193943-0f7282207170") == "0.0.0a20261209193943"
+    assert versioning.pep440("v0.0.0-20261209193943-0f7282207170") == "0.0.0a20261209193943"
+    assert versioning.pep440("v0.1.5-0.20261209193943-0f7282207170") == "0.1.5a20261209193943"
+    assert versioning.pep440("v0.1.4") == "0.1.4"
+    older = versioning.pep440("v0.0.0-20261012203512-50cc405a1b2c")
+    assert Version(older) < Version(freehand.__version__) < Version("0.0.0")      # time order, before a release
 
 
 @pytest.mark.parametrize("platform,has_bundle,overrides,expected_file", [
