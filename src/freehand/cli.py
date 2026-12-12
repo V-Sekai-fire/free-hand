@@ -636,7 +636,8 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
         # a slash command that is a message (yours, a trusted project's, a skill, /init, /review) is sent as the
         # text it stands for, as the terminal sends it
         task = usercommands.expand(cwd, task.strip(), project=trusted, taken=ui.COMMANDS) or task.strip()
-        (d / "task.md").write_text(session.context_block(cwd, project=trusted)
+        in_prompt = bool(json.loads((d / "config.json").read_text(encoding="utf-8")).get("stable_context_in_prompt"))
+        (d / "task.md").write_text(session.context_block(cwd, project=trusted, environment_only=in_prompt)
                                    + task + "\n", encoding="utf-8")
         rc, summary = ui.run_headless(d, console=console, json_out=json_out)
     if summary:

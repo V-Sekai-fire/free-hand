@@ -582,9 +582,6 @@ def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | N
         # Outside the session: trashing its conversation must not remove files a branch still works on.
         cwd = (auth.home() / "workspaces" / sid).resolve()
         cwd.mkdir(parents=True)
-    prompt = PROMPT.read_text(encoding="utf-8")
-    prompt += DISPLAY_NOTE if web else ""
-    (d / "prompt.md").write_text(prompt + (INTERACTIVE_NOTE if interactive else ""), encoding="utf-8")
     config = new_config(cwd, interactive=interactive, overrides=overrides)
     # Decided once, when the session starts: a folder the person has not said they trust keeps its AGENTS.md and
     # project skills out of the context, wherever the session was started from.
@@ -593,6 +590,16 @@ def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | N
     config.setdefault("project_instructions", trust(trusted_in) is True if project else False)
     if not project:
         config.update(workdir=str(cwd), project_instructions=False)
+    prompt = PROMPT.read_text(encoding="utf-8")
+    prompt += DISPLAY_NOTE if web else ""
+    prompt += INTERACTIVE_NOTE if interactive else ""
+    # The stable context goes into the system prompt, the same bytes for every session in this folder, so a prompt
+    # cache serves a new session's first turn; the first message then carries only the environment.
+    stable = stable_parts(cwd, project=config.get("project_instructions", True) is not False)
+    if stable:
+        prompt += "\n\n<context>\n" + "\n".join(stable) + "\n</context>\n"
+        config["stable_context_in_prompt"] = True
+    (d / "prompt.md").write_text(prompt, encoding="utf-8")
     (d / "config.json").write_text(json.dumps(config, indent=1) + "\n", encoding="utf-8")
     info = {"id": sid, "cwd": str(cwd), "project": str(cwd) if project else None,
             "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "interactive": interactive}
@@ -1053,14 +1060,11 @@ def _model_invocation(value: str | None) -> bool:
     return (value or "").strip().lower() not in ("true", "yes", "1")
 
 
-def context_block(cwd: Path, max_chars: int = 40000, project: bool = True,
-                  mcp_names: list[str] | None = None) -> str:
-    """Instructions and environment, sent once at the start of a session as part of the first message: the person's
-    own AGENTS.md, the project's, where the skills are, which MCP servers there are, and the environment. *project* is
-    False in a folder the person does not trust, whose AGENTS.md and skills are then left out.
-    Nothing is added for what is not there, so a session without these files starts as it always did.
-    The stable parts come first and the environment (cwd, date) last, as a flake keeps impure inputs out of what it
-    evaluates: sessions on any day and in any folder then share the longest prefix a prompt cache can reuse."""
+def stable_parts(cwd: Path, max_chars: int = 40000, project: bool = True,
+                 mcp_names: list[str] | None = None) -> list[str]:
+    """What a session's context holds that does not change between sessions in the same folder: the person's own
+    AGENTS.md, the project's, where the skills are, and which MCP servers there are. *project* is False in a folder
+    the person does not trust, whose AGENTS.md and skills are then left out."""
     parts: list[str] = []
     mine = user_file()
     for f, tag in ([(mine, "user_instructions")] if mine else []) + [
@@ -1078,6 +1082,17 @@ def context_block(cwd: Path, max_chars: int = 40000, project: bool = True,
     names = list(mcp.servers(load_settings())) if mcp_names is None else mcp_names
     if names:
         parts.append(mcp.note(names, own_command() + " mcp"))
+    return parts
+
+
+def context_block(cwd: Path, max_chars: int = 40000, project: bool = True,
+                  mcp_names: list[str] | None = None, environment_only: bool = False) -> str:
+    """Instructions and environment, sent once at the start of a session as part of the first message (see
+    stable_parts), the environment (cwd, date) last. With *environment_only* the stable parts are left out because
+    the session's system prompt already holds them (session.create): every session in a folder then sends the same
+    system prompt, which a prompt cache reuses across sessions, and only what changes rides in the first message.
+    Nothing is added for what is not there, so a session without these files starts as it always did."""
+    parts = [] if environment_only else stable_parts(cwd, max_chars, project, mcp_names)
     parts.append(f"<environment>\n{environment(cwd)}\n</environment>")
     return "<context>\n" + "\n".join(parts) + "\n</context>\n\n"
 

@@ -192,7 +192,9 @@ def test_the_model_reaches_a_server_with_a_command(stdio_server, tmp_path):
     finally:
         srv.close()
     first = srv.requests[0]["input"][0]["content"][0]["text"]
-    assert "<mcp_servers>" in first and "\n- files\n" in first
+    system = srv.requests[0]["instructions"]
+    # stable context lives in the session's system prompt (session.create); the first message has the environment
+    assert "<mcp_servers>" in system and "\n- files\n" in system and "<mcp_servers>" not in first
     assert [t["name"] for t in srv.requests[0]["tools"]] == ["bash"]          # no tool was added
     output = next(i["output"] for i in srv.requests[1]["input"] if i.get("type") == "function_call_output")
     assert output.startswith("from the model | roots: -32601 | token: secret-1\n[exit 0")

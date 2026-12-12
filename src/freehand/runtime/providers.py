@@ -1415,7 +1415,11 @@ class Anthropic:
             system and (i + 1 == len(messages) or messages[i + 1].get("role") == "assistant")) else m
             for i, m in enumerate(messages)]
         params: dict[str, Any] = {
-            "model": deployment(model, cfg.get("accounts")), "max_tokens": max_tokens, "system": agent.prompt, "messages": messages,
+            # the system prompt as a block with its own breakpoint: it is the same bytes in every session of a folder
+            # (session.create), so a new session's first turn reads it from the cache another session wrote
+            "model": deployment(model, cfg.get("accounts")), "max_tokens": max_tokens,
+            "system": [{"type": "text", "text": agent.prompt, "cache_control": {"type": "ephemeral"}}],
+            "messages": messages,
             "tools": self.tools(agent.tools), "cache_control": {"type": "ephemeral"},
         }
         effort = str(cfg.get("reasoning_effort") or "medium")

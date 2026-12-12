@@ -334,3 +334,16 @@ def test_the_context_block_puts_the_environment_after_the_stable_parts(tmp_path,
     cut = one.index("<environment>")
     assert one[:cut] == two[:two.index("<environment>")]
     assert one.rstrip().endswith("</environment>\n</context>")
+
+
+def test_a_new_session_keeps_its_stable_context_in_the_system_prompt(tmp_path):
+    # the same bytes for every session in a folder, so a prompt cache serves a new session's first turn
+    (tmp_path / "AGENTS.md").write_text("project rules")
+    session.save_setting("projects", {session.project_key(tmp_path): "trusted"})
+    one, two = session.create(tmp_path, interactive=False), session.create(tmp_path, interactive=False)
+    p1, p2 = (one / "prompt.md").read_text(), (two / "prompt.md").read_text()
+    assert p1 == p2
+    assert "<context>" in p1 and "project rules" in p1
+    assert json.loads((one / "config.json").read_text())["stable_context_in_prompt"] is True
+    first = session.context_block(tmp_path, environment_only=True)
+    assert "<environment>" in first and "project rules" not in first

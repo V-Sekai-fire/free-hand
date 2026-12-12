@@ -33,8 +33,9 @@ def test_anthropic_loop_sends_the_documented_request_and_keeps_thinking_verbatim
     assert "anthropic-beta" not in hdr                                     # no block_binding, no server-side fallback
     body = srv.requests[0]
     assert body["model"] == "claude-opus-5-5" and body["max_tokens"] == 128000 and body["stream"] is True
-    assert body["system"] == expected_prompt(h, "an image block")
-    assert "To view an image, add it as an image block to " in body["system"]
+    assert body["system"] == [{"type": "text", "text": expected_prompt(h, "an image block"),
+                               "cache_control": {"type": "ephemeral"}}]
+    assert "To view an image, add it as an image block to " in body["system"][0]["text"]
     assert body["thinking"] == {"type": "adaptive"} and "fallbacks" not in body and "tool_choice" not in body
     assert body["output_config"] == {"effort": "high"} and body["cache_control"] == {"type": "ephemeral"}
     assert [t["name"] for t in body["tools"]] == ["bash"]
@@ -569,7 +570,8 @@ def test_model_switches_a_live_session_from_gpt_to_claude_and_back(tmp_path, mon
         gpt.close()
         claude.close()
     body = claude.requests[0]
-    assert body["model"] == "claude-opus-5-5" and "add it as an image block to" in body["system"]
+    assert body["model"] == "claude-opus-5-5" and "add it as an image block to" in body["system"][0]["text"]
+    assert body["system"][0]["cache_control"] == {"type": "ephemeral"}   # a breakpoint shared across sessions
     msgs = body["messages"]
     tool_use = [b for m in msgs if m["role"] == "assistant" for b in m["content"] if b.get("type") == "tool_use"]
     assert tool_use and tool_use[0]["id"] == "call_bash_1"
