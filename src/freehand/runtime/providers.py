@@ -1135,9 +1135,11 @@ CLAUDE_OAUTH_BETA = "oauth-2025-04-20,claude-code-20250219"
 
 def claude_code_system(prompt: str) -> list[dict[str, Any]]:
     """The system prompt for a Claude subscription call: the Claude Code identity first, Freehand's own prompt after."""
-    blocks = [{"type": "text", "text": CLAUDE_CODE_SYSTEM_PREFIX}]
+    blocks: list[dict[str, Any]] = [{"type": "text", "text": CLAUDE_CODE_SYSTEM_PREFIX}]
     if prompt:
         blocks.append({"type": "text", "text": prompt})
+    # the breakpoint the API-key path puts on the system prompt (params), so subscription sessions share it too
+    blocks[-1] = {**blocks[-1], "cache_control": {"type": "ephemeral"}}
     return blocks
 
 

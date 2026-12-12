@@ -111,3 +111,4 @@ def test_claude_subscription_request_uses_bearer_and_the_claude_code_identity(tm
     system = srv.requests[0]["system"]
     assert isinstance(system, list) and system[0]["text"] == providers.CLAUDE_CODE_SYSTEM_PREFIX
     assert len(system) >= 2                                            # Freehand's own prompt follows the identity
+    assert system[-1]["cache_control"] == {"type": "ephemeral"}       # shared across sessions (claude_code_system)
