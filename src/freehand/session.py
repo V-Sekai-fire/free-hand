@@ -1055,11 +1055,13 @@ def _model_invocation(value: str | None) -> bool:
 
 def context_block(cwd: Path, max_chars: int = 40000, project: bool = True,
                   mcp_names: list[str] | None = None) -> str:
-    """Environment and instructions, sent once at the start of a session as part of the first message: the person's
-    own AGENTS.md, the project's, where the skills are, and which MCP servers there are. *project* is False in a
-    folder the person does not trust, whose AGENTS.md and skills are then left out.
-    Nothing is added for what is not there, so a session without these files starts as it always did."""
-    parts = [f"<environment>\n{environment(cwd)}\n</environment>"]
+    """Instructions and environment, sent once at the start of a session as part of the first message: the person's
+    own AGENTS.md, the project's, where the skills are, which MCP servers there are, and the environment. *project* is
+    False in a folder the person does not trust, whose AGENTS.md and skills are then left out.
+    Nothing is added for what is not there, so a session without these files starts as it always did.
+    The stable parts come first and the environment (cwd, date) last, as a flake keeps impure inputs out of what it
+    evaluates: sessions on any day and in any folder then share the longest prefix a prompt cache can reuse."""
+    parts: list[str] = []
     mine = user_file()
     for f, tag in ([(mine, "user_instructions")] if mine else []) + [
             (f, "project_instructions") for f in (project_files(cwd) if project else [])]:
@@ -1076,6 +1078,7 @@ def context_block(cwd: Path, max_chars: int = 40000, project: bool = True,
     names = list(mcp.servers(load_settings())) if mcp_names is None else mcp_names
     if names:
         parts.append(mcp.note(names, own_command() + " mcp"))
+    parts.append(f"<environment>\n{environment(cwd)}\n</environment>")
     return "<context>\n" + "\n".join(parts) + "\n</context>\n\n"
 
 

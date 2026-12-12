@@ -195,7 +195,8 @@ def test_project_instructions_from_repo_root_down_to_cwd(tmp_path):
     files = session.project_files(sub)
     assert [f.read_text() for f in files] == ["root rules", "pkg rules", "mod rules"]
     block = session.context_block(sub)
-    assert block.startswith("<context>\n<environment>\ncwd: ") and "git repository:" in block
+    assert "<environment>\ncwd: " in block and "git repository:" in block
+    assert block.rstrip().endswith("</environment>\n</context>")      # impure inputs last (session.context_block)
     assert block.index("root rules") < block.index("pkg rules") < block.index("mod rules")
     assert "ignored" not in block
 

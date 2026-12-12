@@ -323,3 +323,14 @@ def test_signing_in_over_ssh_says_how_the_browser_gets_back_and_opens_none(monke
     monkeypatch.delenv("SSH_CONNECTION")
     monkeypatch.delenv("SSH_TTY", raising=False)
     assert cli.remote_sign_in() is None or "container" in cli.remote_sign_in()
+
+
+def test_the_context_block_puts_the_environment_after_the_stable_parts(tmp_path, monkeypatch):
+    # impure inputs (cwd, date) last, so two folders share every byte before them
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    one, two = session.context_block(tmp_path / "a"), session.context_block(tmp_path / "b")
+    assert one != two
+    cut = one.index("<environment>")
+    assert one[:cut] == two[:two.index("<environment>")]
+    assert one.rstrip().endswith("</environment>\n</context>")

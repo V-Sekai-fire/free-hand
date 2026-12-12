@@ -118,7 +118,7 @@ def test_max_turns_resets_for_each_submission_without_restarting(tmp_path):
 
 
 # ---- Freehand changes ----------------------------------------------------------------------------------------------- #
-def test_prompt_names_the_real_transcript_path(tmp_path):
+def test_prompt_names_the_transcript_through_freehand_session(tmp_path):
     srv = FakeResponses([[say("ok")]])
     try:
         h = make_session(tmp_path, srv.url)
@@ -127,9 +127,10 @@ def test_prompt_names_the_real_transcript_path(tmp_path):
         srv.close()
     sent = srv.requests[0]["instructions"]
     assert "{transcript_path}" not in sent and "{image_part}" not in sent
-    assert f"Your editable context is stored in {h / 'transcript.json'}." in sent
-    assert (f"so you can stay more focused and do better work. To view an image, add it as an input_image part to "
-            f"{h / 'transcript.json'}; you will see it on the next turn.") in sent
+    assert "Your editable context is stored in $FREEHAND_SESSION/transcript.json." in sent
+    assert ("so you can stay more focused and do better work. To view an image, add it as an input_image part to "
+            "$FREEHAND_SESSION/transcript.json; you will see it on the next turn.") in sent
+    assert str(h) not in sent                                      # nothing of this session's own path
     assert "Tool: bash." in sent and "finish" not in sent
     assert "When the task is done, reply without calling a tool" in sent
     assert [t["name"] for t in srv.requests[0]["tools"]] == ["bash"]
@@ -613,3 +614,29 @@ def test_an_edit_counts_as_viewing_images_only_when_it_adds_images_and_nothing_e
     assert mod.viewed_images(before, [before[0], *labelled[1:2], *before[2:]]) is None
     assert mod.viewed_images(before, [{"role": "user", "content": "rewritten"}, *before[1:], appended[-1]]) is None
     assert mod.viewed_images(before, [*before[1:], appended[-1]]) is None   # an item dropped as well
+
+
+def test_the_system_prompt_is_the_same_bytes_in_every_session(tmp_path):
+    # a pure function of prompt.md and the API, so a prefix cache is shared across sessions (see load_prompt)
+    sent = []
+    for name in ("one", "two"):
+        srv = FakeResponses([[say("ok")]])
+        try:
+            h = make_session(tmp_path / name, srv.url)
+            assert load_runtime(h).Agent(h).run() == 0
+        finally:
+            srv.close()
+        sent.append(srv.requests[0]["instructions"])
+    assert sent[0] == sent[1]
+
+
+def test_bash_resolves_the_transcript_the_prompt_names(tmp_path):
+    srv = FakeResponses([[call("bash", 1, command="test -f $FREEHAND_SESSION/transcript.json && echo found")],
+                         [say("done")]])
+    try:
+        h = make_session(tmp_path, srv.url)
+        assert load_runtime(h).Agent(h).run() == 0
+    finally:
+        srv.close()
+    outs = [i["output"] for i in transcript(h) if i.get("type") == "function_call_output"]
+    assert outs[0].startswith("found\n")
