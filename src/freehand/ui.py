@@ -1940,7 +1940,8 @@ class Interactive:
             export.store_image(self.dir, data)
             parts.append(image_part(data))
         if self.fresh:
-            text = session.context_block(self.cwd, project=self.trusted()) + text
+            recalled = hooks.context({"session": self.dir.name, "cwd": str(self.cwd), "prompt": text}, self.cwd)
+            text = session.context_block(self.cwd, project=self.trusted(), hook_text=recalled) + text
             self.fresh = False
         t0 = time.time()
         try:

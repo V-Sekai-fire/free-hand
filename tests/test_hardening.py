@@ -505,3 +505,28 @@ def test_the_pages_markdown_reads_as_the_model_writes_it(source, wanted):
           f"process.stdout.write(ctx.markdown({json.dumps(source)}));")
     out = subprocess.run([node, "-e", js], capture_output=True, text=True, timeout=10)
     assert wanted in out.stdout, out.stdout
+
+
+def test_session_context_hooks_print_into_the_first_message_context(tmp_path):
+    seen = tmp_path / "event.json"
+    good = tmp_path / "recall.py"
+    good.write_text(f"import sys\nopen({str(seen)!r}, 'w').write(sys.stdin.read())\nprint('- remembered fact')\n")
+    failing = tmp_path / "fail.py"
+    failing.write_text("print('must not appear')\nraise SystemExit(1)\n")
+    session.save_setting("hooks", {"session_context": [f"{sys.executable} {good}", f"{sys.executable} {failing}"]})
+    text = hooks.context({"session": "s1", "cwd": str(tmp_path), "prompt": "fix the timeout"}, tmp_path)
+    assert text == "- remembered fact"                                   # the failing hook adds nothing
+    event = json.loads(seen.read_text())
+    assert event["event"] == "session_context" and event["prompt"] == "fix the timeout"
+    block = session.context_block(tmp_path, hook_text=text)
+    assert "<hook_context>" in block and "- remembered fact" in block
+    assert "<hook_context>" not in session.context_block(tmp_path)        # no hook output: nothing is added
+
+
+def test_session_context_output_is_capped(tmp_path, monkeypatch):
+    big = tmp_path / "big.py"
+    big.write_text("print('x' * 50000)\n")
+    monkeypatch.setattr(hooks, "configured",
+                        lambda event: [{"command": f"{sys.executable} {big}", "timeout_s": 10}])
+    text = hooks.context({"prompt": "hi"})
+    assert len(text) <= hooks.CONTEXT_MAX_CHARS + 20 and text.endswith("[truncated]")

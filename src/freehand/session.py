@@ -1054,10 +1054,11 @@ def _model_invocation(value: str | None) -> bool:
 
 
 def context_block(cwd: Path, max_chars: int = 40000, project: bool = True,
-                  mcp_names: list[str] | None = None) -> str:
+                  mcp_names: list[str] | None = None, hook_text: str = "") -> str:
     """Environment and instructions, sent once at the start of a session as part of the first message: the person's
-    own AGENTS.md, the project's, where the skills are, and which MCP servers there are. *project* is False in a
-    folder the person does not trust, whose AGENTS.md and skills are then left out.
+    own AGENTS.md, the project's, where the skills are, which MCP servers there are, and *hook_text* (what the person's
+    `session_context` hooks printed). *project* is False in a folder the person does not trust, whose AGENTS.md and
+    skills are then left out.
     Nothing is added for what is not there, so a session without these files starts as it always did."""
     parts = [f"<environment>\n{environment(cwd)}\n</environment>"]
     mine = user_file()
@@ -1076,6 +1077,9 @@ def context_block(cwd: Path, max_chars: int = 40000, project: bool = True,
     names = list(mcp.servers(load_settings())) if mcp_names is None else mcp_names
     if names:
         parts.append(mcp.note(names, own_command() + " mcp"))
+    if hook_text.strip():
+        parts.append("<hook_context>\nPrinted for this session by the person's session_context hooks.\n"
+                     f"{hook_text.strip()}\n</hook_context>")
     return "<context>\n" + "\n".join(parts) + "\n</context>\n\n"
 
 
