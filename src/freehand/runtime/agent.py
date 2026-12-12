@@ -72,6 +72,7 @@ image_mime = _providers.image_mime
 
 VERSION = "0.0.0a20261209193943"
 H = Path(os.environ.get("FREEHAND_SESSION", "/freehand"))
+TRANSCRIPT_REF = "$FREEHAND_SESSION/transcript.json"   # how the prompt names the transcript (see load_prompt)
 RUNTIME_DIR = Path(__file__).resolve().parent
 RETRY_DELAY_S = 0.2
 CONNECTION_RETRY_DELAY_S = 5.0
@@ -927,9 +928,11 @@ class Agent:
         except FileNotFoundError:
             raw = b"You are a coding agent.\n"
             p.write_bytes(raw)
-        # The prompt names the transcript by its real path, wherever this session lives, and an image in the words of
-        # the API whose format transcript.json is in.
-        self.prompt = (raw.decode("utf-8").replace("{transcript_path}", str(self.h / "transcript.json"))
+        # The prompt is a pure function of prompt.md and the API, as a flake's output is of its inputs: it names the
+        # transcript through $FREEHAND_SESSION, which every bash command carries, never by this session's own path.
+        # Every session then sends the same bytes first, so a prefix cache (a provider's, or a local server's) is
+        # shared across sessions instead of missing from the first differing token on.
+        self.prompt = (raw.decode("utf-8").replace("{transcript_path}", TRANSCRIPT_REF)
                        .replace("{image_part}", self.provider.image_part))
         if self.cfg.get("progress_updates") is True:
             self.prompt += _progress.PROMPT
