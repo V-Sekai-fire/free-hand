@@ -1227,7 +1227,7 @@ class Anthropic:
         return added
 
     @staticmethod
-    def cache_points(ends: list[int], messages: list[dict[str, Any]]) -> list[int]:
+    def cache_points(ends: list[int], messages: list[dict[str, Any]], reserved: int = 0) -> list[int]:
         """Messages that get an explicit prompt-cache breakpoint: where each of the last three requests ended.
 
         The top-level automatic breakpoint caches every request whole, but a read only finds an entry written at an
@@ -1235,7 +1235,7 @@ class Anthropic:
         in and out through transcript.json), the last request's entry no longer matches and the edit is usually
         further back than that, so the whole prefix would be written again at the cache-write price. A breakpoint
         where each earlier request ended leaves an entry from before the edit. Breakpoints already in the transcript
-        count against the API's limit."""
+        count against the API's limit, and so do *reserved* ones elsewhere in the request (the system prompt's)."""
         def cacheable(m: dict[str, Any]) -> bool:
             c = m.get("content")
             if m.get("role") not in ("user", "assistant") or not isinstance(c, list) or not c:
@@ -1247,7 +1247,7 @@ class Anthropic:
                    for b in m["content"] if isinstance(b, dict) and "cache_control" in b)
         points: list[int] = []
         for end in sorted(set(ends), reverse=True):
-            if len(points) >= CACHE_BREAKPOINTS - 1 - used:
+            if len(points) >= CACHE_BREAKPOINTS - 1 - used - reserved:
                 break
             i = min(end - 1, len(messages) - 2)       # the final message has the automatic breakpoint
             while i >= 0 and not cacheable(messages[i]):
@@ -1453,7 +1453,9 @@ class Anthropic:
         params = self.params(agent)
         if oauth:
             params["system"] = claude_code_system(agent.prompt)
-        points = self.cache_points(agent.request_ends, params["messages"])
+        system_marks = sum(1 for b in params["system"] if isinstance(b, dict) and "cache_control" in b) \
+            if isinstance(params.get("system"), list) else 0
+        points = self.cache_points(agent.request_ends, params["messages"], reserved=system_marks)
         agent.sending(params, "messages", points)  # the SDK's own serialization may differ from json.dumps(params)
         wire = {**params, "messages": mark_cache_points(params["messages"], points)} if points else params
         try:

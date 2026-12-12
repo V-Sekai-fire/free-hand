@@ -206,6 +206,11 @@ def test_anthropic_transcript_helpers():
             {"role": "user", "content": [{"type": "text", "text": "b"}]},
             {"role": "user", "content": [{"type": "text", "text": "c"}]}]
     assert providers.Anthropic.cache_points([2, 3, 4], msgs) == [0, 2]
+    # the system prompt's own breakpoint counts against the API's 4: at most 2 here, never 3 (an HTTP 400 otherwise)
+    long = [{"role": "user" if i % 2 == 0 else "assistant", "content": [{"type": "text", "text": str(i)}]}
+            for i in range(8)]
+    assert len(providers.Anthropic.cache_points([2, 4, 6, 7], long)) == 3
+    assert len(providers.Anthropic.cache_points([2, 4, 6, 7], long, reserved=1)) == 2
 
 
 def test_responses_and_chat_repair_tool_calls_without_a_result():
