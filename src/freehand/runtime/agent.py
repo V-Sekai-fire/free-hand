@@ -332,10 +332,25 @@ def service_manager(platform: str | None = None, pid1: str | None = None, contai
     """This system's service manager, described for the model, or "" when there is none to use. Found from what runs
     here (PID 1 and the control commands on PATH), so an init system this list does not know is still named."""
     platform = platform or sys.platform
+    # Godot's export platforms that run (or may run) Freehand inside an app: their "service" is the OS's task API,
+    # reached through the host app, not a unit a shell command can install.
+    if platform in ("ios", "ipados", "tvos", "watchos", "visionos"):
+        return ("the host app's BGTaskScheduler: a BGProcessingTask for a job that ends; the OS gives apps no daemon, "
+                "so one that must stay up needs the app in the foreground")
+    if platform in ("emscripten", "wasi"):
+        return ("the page's workers: a Web Worker for a job that ends, a Service Worker for one that stays up while "
+                "the browser keeps it")
+    has = has or (lambda name: bool(shutil.which(name)) or os.path.exists(name))
+    if platform == "android" or "com.termux" in os.environ.get("PREFIX", ""):
+        # Android's own init is closed to apps; Termux's termux-services runs runit under the app
+        if has("sv-enable"):
+            return ("termux-services (runit): a service directory in $PREFIX/var/service, controlled with sv and "
+                    "sv-enable; termux-job-scheduler for a job that ends")
+        return ("the host app's WorkManager or JobScheduler: a one-time work request for a job that ends, a "
+                "foreground service for one that stays up")
     if platform in ("win32", "cygwin", "msys"):
         return ("the Windows Service Control Manager: a scheduled task (schtasks) for a job that ends, a service "
                 "(sc.exe or New-Service) for one that stays up")
-    has = has or (lambda name: bool(shutil.which(name)) or os.path.exists(name))
     pid1 = _pid1_name() if pid1 is None else pid1
     if container is None:
         container = os.path.exists("/.dockerenv") or os.path.exists("/run/.containerenv")
@@ -347,6 +362,8 @@ def service_manager(platform: str | None = None, pid1: str | None = None, contai
     if name == "init":
         if has("rc-service"):
             return _INIT_MANAGERS["openrc-init"]
+        if has("rcctl"):
+            return "rc.d: an /etc/rc.d script, enabled and started with rcctl"
         if has("/etc/rc.d") and has("service"):
             return "rc.d: an /etc/rc.d script run through daemon(8), controlled with service"
         if has("initctl") and has("/etc/init"):
@@ -355,7 +372,7 @@ def service_manager(platform: str | None = None, pid1: str | None = None, contai
             return "SysV init: an /etc/init.d script, controlled with service or the script itself"
     if not name or name in _NOT_A_MANAGER or (container and name not in _INIT_MANAGERS):
         return ""
-    return f"this system's own service manager (PID 1 here is {pid1})"
+    return f"the one PID 1 runs (PID 1 here is {pid1}): its own kind of service for this job"
 
 
 @functools.lru_cache(maxsize=1)
@@ -369,8 +386,8 @@ def hint_for(manager: str) -> str:
     fallback = "start it detached and log to a file: nohup CMD > LOG 2>&1 &  then read LOG later."
     if not manager:
         return "For a job that should keep running, " + fallback
-    return (f"For a job that should keep running, prefer a job of {manager}; read its log later. "
-            f"Where that is not possible, {fallback}")
+    return (f"For a job that should keep running, prefer this system's service manager, {manager}; read its log "
+            f"later. Where that is not possible, {fallback}")
 
 
 def _tool_specs(user: str) -> list[dict[str, Any]]:

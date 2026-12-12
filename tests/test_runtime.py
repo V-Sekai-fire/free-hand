@@ -625,14 +625,22 @@ def test_the_bash_tool_names_the_service_manager_that_runs_here(tmp_path):
     assert "rc.d" in m("freebsd14", pid1="init", container=False, has=lambda n: n in ("/etc/rc.d", "service"))
     assert "SMF" in m("sunos5", pid1="init", container=False, has=lambda n: n == "svcadm")
     assert "runit" in m("linux", pid1="runit", container=False, has=none)
-    assert "schtasks" in m("win32")
+    assert "schtasks" in m("win32") and "schtasks" in m("msys")
+    # the platforms Godot exports to that can run Freehand, and those that cannot run a service at all
+    assert "rcctl" in m("openbsd7", pid1="init", container=False, has=lambda n: n in ("rcctl", "/etc/rc.d"))
+    assert "rc.d" in m("netbsd10", pid1="init", container=False, has=lambda n: n in ("/etc/rc.d", "service"))
+    assert "termux-services" in m("android", has=lambda n: n == "sv-enable")
+    assert "WorkManager" in m("android", has=none)                                   # an app without Termux
+    for apple in ("ios", "tvos", "visionos"):
+        assert "BGTaskScheduler" in m(apple)
+    assert "Service Worker" in m("emscripten") and "Web Worker" in m("wasi")
     # an init system this table does not know is still named, by what PID 1 is
     unknown = m("linux", pid1="nosh", container=False, has=none)
-    assert unknown == "this system's own service manager (PID 1 here is nosh)"
+    assert "PID 1 here is nosh" in unknown
     # a container whose PID 1 is a shell or a shim, or any non-init in a container: there is no manager to use
     assert m("linux", pid1="bash", container=False, has=none) == ""
     assert m("linux", pid1="python3", container=True, has=none) == ""
     assert "systemd" in m("linux", pid1="systemd", container=True, has=none)          # systemd in a container counts
     assert "nohup" in mod.hint_for("") and "prefer" not in mod.hint_for("")
-    assert "prefer a job of systemd" in mod.hint_for(m("linux", pid1="systemd", container=False, has=none))
+    assert "service manager, systemd" in mod.hint_for(m("linux", pid1="systemd", container=False, has=none))
     assert "nohup" in mod.hint_for("x")                                                # nohup stays the fallback
