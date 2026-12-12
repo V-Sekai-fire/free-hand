@@ -1,6 +1,7 @@
 name: Release
 
-# Push a tag vX.Y.Z matching freehand.__version__ to publish freehand-ai to PyPI through trusted publishing
+# Push the release tag (a Go pseudo-version, RFD66606-2312) whose PEP 440 form is freehand.__version__
+# to publish freehand-ai to PyPI through trusted publishing
 # (PyPI publisher: this repository, workflow release.yml, environment pypi).
 on:
   push:
@@ -26,8 +27,10 @@ jobs:
       - name: Tag matches the package version
         run: |
           version=$(uv run --locked --no-dev python -c "from freehand import __version__; print(__version__)")
-          test "v$version" = "$GITHUB_REF_NAME" || {
-            echo "tag $GITHUB_REF_NAME does not match version $version"; exit 1;
+          tagged=$(uv run --locked --no-dev python -c \
+            "import sys; from freehand import versioning; print(versioning.pep440(sys.argv[1]))" "$GITHUB_REF_NAME")
+          test "$tagged" = "$version" || {
+            echo "tag $GITHUB_REF_NAME ($tagged) does not match version $version"; exit 1;
           }
       - run: uv build
       - run: uv publish
