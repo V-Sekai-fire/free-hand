@@ -505,3 +505,19 @@ def test_the_pages_markdown_reads_as_the_model_writes_it(source, wanted):
           f"process.stdout.write(ctx.markdown({json.dumps(source)}));")
     out = subprocess.run([node, "-e", js], capture_output=True, text=True, timeout=10)
     assert wanted in out.stdout, out.stdout
+
+
+def test_session_context_hooks_print_into_the_first_message_context(tmp_path):
+    seen = tmp_path / "event.json"
+    good = tmp_path / "recall.py"
+    good.write_text(f"import sys\nopen({str(seen)!r}, 'w').write(sys.stdin.read())\nprint('- remembered fact')\n")
+    failing = tmp_path / "fail.py"
+    failing.write_text("print('must not appear')\nraise SystemExit(1)\n")
+    session.save_setting("hooks", {"session_context": [f"{sys.executable} {good}", f"{sys.executable} {failing}"]})
+    block = session.context_block(tmp_path, prompt="fix the timeout")
+    assert "<hook_context>\n- remembered fact\n</hook_context>" in block   # the failing hook adds nothing
+    assert "must not appear" not in block
+    event = json.loads(seen.read_text())
+    assert event["event"] == "session_context" and event["prompt"] == "fix the timeout"
+    assert "<hook_context>" not in session.context_block(tmp_path)        # no prompt: the hooks do not run
+
