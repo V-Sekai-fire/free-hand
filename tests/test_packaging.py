@@ -31,7 +31,8 @@ def test_a_go_pseudo_version_has_the_pulumi_pep440_form():
     assert versioning.pep440("v0.1.5-0.20261209193943-0f7282207170") == "0.1.5a20261209193943"
     assert versioning.pep440("v0.1.4") == "0.1.4"
     older = versioning.pep440("v0.0.0-20261012203512-50cc405a1b2c")
-    assert Version(older) < Version(freehand.__version__) < Version("0.0.0")      # time order, before a release
+    assert Version(older) < Version(freehand.__version__)      # time order
+    assert Version(freehand.__version__).is_prerelease      # a pseudo-version, not a release
 
 
 @pytest.mark.parametrize("platform,has_bundle,overrides,expected_file", [

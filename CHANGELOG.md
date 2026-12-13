@@ -6,6 +6,24 @@ All notable changes to Freehand are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.1.5-0.20261213014452-1afa46ea3a4e] - 2026-12-13
+
+A pre-release of `main` at 1afa46e, named by its Go pseudo-version (Python: `0.1.5a20261213014452`).
+
+### Added
+- A `session_context` hook runs once, on a session's first message, with `cwd` and `prompt` on stdin; what it prints
+  with exit status 0 joins that message's context block inside `<hook_context>` (at most 16,000 characters). A hook
+  that fails or times out adds nothing. Without such a hook the first message is unchanged (#7).
+- `freehand -p TASK --resume BASE --fork` forks a resumed session in print mode as the terminal does, and the
+  transcript is named to the model through `$FREEHAND_SESSION`, so a fork's first request extends its base's (#12).
+- MCP servers that need OAuth sign in with `freehand mcp login NAME`; tokens refresh themselves (#5).
+- The CLI is documented as an AsyncAPI 3.1 spec (#6).
+
+### Changed
+- Linux `.rpm` and `.deb` packages are self-contained: they bundle Python 3.12 under `/opt/freehand/python` and no
+  longer depend on the host's `python3` (#4).
+- Versions are Go pseudo-versions in the tag and npm package and their PEP 440 form in Python (#8).
+
 ## [0.1.4] - 2026-12-07
 
 ### Added
