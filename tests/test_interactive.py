@@ -458,3 +458,24 @@ def test_the_terminal_names_a_session_after_its_first_exchange(tmp_path, monkeyp
     finally:
         srv.close()
     assert len(srv.requests) == 2
+
+
+def test_print_mode_forks_a_resumed_session_and_leaves_it_as_it_was(tmp_path, monkeypatch, capsys):
+    # -p --resume ID --fork goes on in a copy, as the interactive --fork does: a base session can be forked again
+    srv = FakeResponses([[say("noted")], [say("forty-two")], [say("still forty-two")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        monkeypatch.chdir(tmp_path)
+        assert cli.main(["-p", "remember 42"]) == 0
+        base = session.for_cwd(tmp_path, interactive_only=False)[0]["path"]
+        items = len(json.loads((base / "transcript.json").read_text())["items"])
+        assert cli.main(["-p", "what was it?", "--resume", base.name, "--fork"]) == 0
+        assert cli.main(["-p", "and now?", "--resume", base.name, "--fork"]) == 0
+    finally:
+        srv.close()
+    assert len(json.loads((base / "transcript.json").read_text())["items"]) == items   # the base is as it was
+    dirs = {s["path"] for s in session.for_cwd(tmp_path, interactive_only=False)}
+    assert len(dirs) == 3                                                   # the base and two copies
+    for req in srv.requests[1:]:
+        assert "remember 42" in json.dumps(req["input"])                   # each copy has the base conversation
+    assert "what was it?" not in json.dumps(srv.requests[2]["input"])      # the second copy is not the first
