@@ -584,9 +584,10 @@ def ask_trust(cwd: Path) -> bool | None:
 
 
 def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = False, *, cont: bool = False,
-              resume: str | None = None) -> int:
+              resume: str | None = None, fork: bool = False) -> int:
     """Headless: one task, activity on stderr, the model's final reply on stdout. With *cont* or *resume* the
-    task is the next message of an earlier session; `-` reads the task from standard input."""
+    task is the next message of an earlier session, in a copy of it with *fork*; `-` reads the task from standard
+    input."""
     from rich.console import Console
 
     from freehand import session, ui, usercommands
@@ -607,6 +608,10 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
             d = found[0]["path"]
         else:
             print("No earlier session in this directory; starting a new one.", file=sys.stderr)
+    if d is not None and fork:          # --fork: go on in a copy; the session picked stays as it was
+        before = d.name
+        d = session.fork(d)
+        print(f"Forked {before} into {d.name}.", file=sys.stderr)
     console = Console(stderr=True, highlight=False)
     json_out = sys.stdout if as_json else None
     if d is not None:
@@ -1402,7 +1407,8 @@ def main(argv: list[str] | None = None) -> int:
                   f"The reasoning effort of {probe.get('model')} cannot be set.", file=sys.stderr)
             return 2
     if args.task is not None:
-        return run_print(args.task, cwd, overrides, args.json, cont=args.cont, resume=args.resume)
+        return run_print(args.task, cwd, overrides, args.json, cont=args.cont, resume=args.resume,
+                         fork=getattr(args, "fork", False))
     return run_interactive(cwd, args, overrides)
 
 if __name__ == "__main__":
