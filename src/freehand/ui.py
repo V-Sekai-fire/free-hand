@@ -1940,7 +1940,7 @@ class Interactive:
             export.store_image(self.dir, data)
             parts.append(image_part(data))
         if self.fresh:
-            text = session.context_block(self.cwd, project=self.trusted()) + text
+            text = session.context_block(self.cwd, project=self.trusted(), prompt=text) + text
             self.fresh = False
         t0 = time.time()
         try:

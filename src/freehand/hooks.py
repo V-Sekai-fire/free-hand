@@ -5,11 +5,14 @@ Hooks let the person wire notifications, audit logs or policy checks without cha
     {"hooks": {
         "pre_bash":  [{"command": "~/.freehand/hooks/check.sh", "timeout_s": 10}],
         "post_bash": ["~/.freehand/hooks/log.sh"],
-        "post_turn": ["~/.freehand/hooks/notify.sh"]
+        "post_turn": ["~/.freehand/hooks/notify.sh"],
+        "session_context": ["~/.freehand/hooks/recall.sh"]
     }}
 
 Each hook receives a JSON event object on stdin. A non-zero exit from `pre_bash` blocks the command and returns its
 stderr (or stdout) to the model as the refusal reason; other hooks are observational and never fail a turn.
+`session_context` runs on a session's first message (the event carries it as "prompt"); what it prints with exit
+status 0 is added to that message's context block, so a hook can bring in notes or recalled memory.
 Freehand waits for the hook command itself; processes it starts in the background keep running after it exits.
 """
 from __future__ import annotations
@@ -22,7 +25,7 @@ from typing import Any
 
 from freehand import session
 
-EVENTS = ("on_session_start", "pre_bash", "post_bash", "post_turn")
+EVENTS = ("on_session_start", "pre_bash", "post_bash", "post_turn", "session_context")
 DEFAULT_TIMEOUT_S = 15.0
 MAX_TIMEOUT_S = 120.0
 
@@ -64,11 +67,14 @@ def _hook_reason(stderr: Any, stdout: Any) -> str:
     return ""
 
 
-def run_event(event: str, payload: dict[str, Any], cwd: Path | None = None, *, blocking: bool = False) -> str | None:
-    """Run all configured hooks for *event*. When *blocking* is True, the first non-zero exit returns its reason."""
+def run_event(event: str, payload: dict[str, Any], cwd: Path | None = None, *, blocking: bool = False,
+              capture: bool = False) -> str | None:
+    """Run all configured hooks for *event*. When *blocking* is True, the first non-zero exit returns its reason;
+    when *capture* is True, the stdout of the hooks that exit 0 is returned, joined."""
     specs = configured(event)
     if not specs:
-        return None
+        return "" if capture else None
+    captured: list[str] = []
     body = (json.dumps({"event": event, **payload}, ensure_ascii=False) + "\n").encode("utf-8")
     for spec in specs:
         # Files, not pipes: run() waits for EOF on captured pipes, which a background process the hook started
@@ -84,6 +90,9 @@ def run_event(event: str, payload: dict[str, Any], cwd: Path | None = None, *, b
                     timeout=spec["timeout_s"], cwd=str(cwd) if cwd and cwd.is_dir() else None,
                 )
                 reason = _hook_reason(stderr, stdout) if blocking and done.returncode != 0 else ""
+                if capture and done.returncode == 0:
+                    stdout.seek(0)
+                    captured.append(stdout.read(64 * 1024).decode("utf-8", "replace").strip())
         except subprocess.TimeoutExpired:
             if blocking:
                 return f"hook timed out after {spec['timeout_s']:g}s"
@@ -94,7 +103,7 @@ def run_event(event: str, payload: dict[str, Any], cwd: Path | None = None, *, b
             continue
         if blocking and done.returncode != 0:
             return reason or f"hook exited with status {done.returncode}"
-    return None
+    return "\n\n".join(t for t in captured if t) if capture else None
 
 
 def attach(agent: Any, session_dir: Path, cwd: Path) -> None:
