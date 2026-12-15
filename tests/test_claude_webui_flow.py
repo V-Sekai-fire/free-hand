@@ -116,3 +116,54 @@ def test_use_service_claude_and_sign_out(client, monkeypatch):
 
     status, _ = client.request("/api/logout", {"service": "claude"})
     assert status == 200 and not auth.Store().has_anthropic_login()
+
+
+def test_a_claude_plan_connection_lists_its_models_without_an_anthropic_key(monkeypatch):
+    # Regression: the model list asked a Claude Pro/Max connection for an Anthropic API key ("No Anthropic API key"),
+    # so picking a model in the terminal or on the page stopped there although the sign-in was all it needed.
+    from types import SimpleNamespace
+
+    from freehand import ui
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    cfg = {"provider": providers.ANTHROPIC, "auth": "claude", "api_base": providers.Anthropic.api_base}
+    with pytest.raises(connections.DiscoveryGuidance) as missing:                # not signed in yet
+        ui.list_models(dict(cfg))
+    assert "freehand login claude" in str(missing.value) and "API key" not in str(missing.value)
+
+    auth.Store().set_anthropic_plan({"access_token": "oat", "refresh_token": "rt", "expires_at": time.time() + 3600})
+    seen = []
+
+    class Client:
+        models = SimpleNamespace(list=lambda limit: SimpleNamespace(data=[
+            SimpleNamespace(id="claude-opus-5-5", display_name="Claude Opus 5.5", max_input_tokens=1_000_000)]))
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    def client(token, base_url, oauth=False, **kw):
+        seen.append((token, base_url, oauth))
+        return Client()
+    monkeypatch.setattr(providers, "anthropic_client", client)
+    assert ui.list_models(dict(cfg)) == ["claude-opus-5-5"]
+    assert seen == [("oat", providers.Anthropic.api_base, True)]               # the plan's token, as a Bearer token
+
+
+def test_a_claude_plan_session_is_not_said_to_need_an_anthropic_key(monkeypatch):
+    from types import SimpleNamespace
+
+    from freehand import ui
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    cfg = {"provider": providers.ANTHROPIC, "auth": "claude"}
+    agent = SimpleNamespace(cfg=cfg, meta={})
+    assert ui.plan_text(agent) == "Claude Pro/Max plan · not signed in: freehand login claude"
+    auth.Store().set_anthropic_plan({"access_token": "oat", "refresh_token": "rt", "expires_at": time.time() + 3600})
+    assert ui.plan_text(agent) == "Using Claude Pro/Max plan"
+    assert ui.service_text(cfg) == ui.service_text({"provider": "anthropic"}, "claude") == "Claude Pro/Max plan"
+    assert "Claude Pro/Max plan" in ui.PLAN_SERVICES                            # paid by the month, as ChatGPT's
+    # an API-key connection is still the Anthropic API
+    assert ui.service_text({"provider": "anthropic"}) == "Anthropic API"
+    assert ui.plan_text(SimpleNamespace(cfg={"provider": "anthropic", "auth": "api_key"}, meta={})).startswith(
+        "Anthropic API")

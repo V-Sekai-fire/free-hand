@@ -42,7 +42,8 @@ from rich.text import Text
 from freehand import (__version__, brand, cli, connections, export, hooks, inputs, meter, session, style, tui,
                       usercommands)
 from freehand.runtime import auth, providers
-from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_mime, image_part, plan_signs
+from freehand.runtime.agent import (Agent, Cancelled, SessionBusy, claude_plan_signs, image_mime, image_part,
+                                    plan_signs)
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots
 from freehand.terminal_theme import TerminalTheme
 
@@ -223,7 +224,8 @@ def key_text(env: str) -> str:
         env and providers.api_key(env) else ""
 
 
-PLAN_SERVICES = ("ChatGPT plan", "GitHub Copilot")      # subscriptions: paid by the month, not by the token
+# subscriptions: paid by the month, not by the token
+PLAN_SERVICES = ("ChatGPT plan", "Claude Pro/Max plan", "GitHub Copilot")
 
 
 def service_text(cfg: dict[str, Any], kind: str = "") -> str:
@@ -242,7 +244,7 @@ def service_text(cfg: dict[str, Any], kind: str = "") -> str:
         # and Claude is not three
         return urlparse_host(base)
     if provider == "anthropic":
-        return "Anthropic API"
+        return "Claude Pro/Max plan" if kind == "claude" or (not kind and claude_plan_signs(cfg)) else "Anthropic API"
     if provider == "openai-chat":
         for spec in session.SERVICES.values():
             if spec["provider"] == provider and str(spec.get("api_base") or "").rstrip("/") == base:
@@ -261,6 +263,10 @@ def plan_text(agent: Agent) -> str:
     base = str(agent.cfg.get("api_base") or "").rstrip("/")
     own = str(getattr(providers.get(provider), "api_base", "") or "").rstrip("/")
     via = f" via {urlparse_host(base)}" if base and own and base != own else ""
+    if provider == "anthropic" and (agent.meta.get("auth") == "claude"
+                                    or (not agent.meta.get("auth") and claude_plan_signs(agent.cfg))):
+        return ("Using Claude Pro/Max plan" if auth.Store().has_anthropic_login()
+                else "Claude Pro/Max plan · not signed in: freehand login claude")
     if provider == "anthropic":
         key = key_text(env)
         return f"Anthropic API{via} · {key}" if key else "Anthropic API · no key: freehand login anthropic"
@@ -3096,6 +3102,13 @@ def _fetch_models(cfg: dict[str, Any]) -> list[str]:
         token = auth.Store().access_token()
         models = session.refresh_models(token, cfg["api_base"], timeout=5)
         return [m["slug"] for m in models if m.get("visibility", "list") == "list" and m.get("slug")]
+    if claude_plan_signs(cfg):                       # the plan's own token lists its models; no API key is asked for
+        try:
+            token = auth.Store().anthropic_access_token()
+        except auth.AuthError as exc:
+            raise connections.DiscoveryGuidance(f"{str(exc)[:1].upper()}{str(exc)[1:]}.") from None
+        base = str(cfg.get("api_base") or providers.Anthropic.api_base)
+        return [m["slug"] for m in session.refresh_models(token, base, provider, timeout=5, oauth=True)]
     key = None if cfg.get("auth") == "none" else providers.api_key(str(cfg.get("api_key_env") or ""))
     if provider == "anthropic":
         if not key:
