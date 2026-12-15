@@ -40,6 +40,16 @@ uv pip install --python "$PY312" --target "$STAGE/opt/freehand/lib" "$REPO_ROOT"
 # --- stage: dereferenced copy of the Python 3.12 interpreter ---------------
 cp -aL "$PY_ROOT/." "$STAGE/opt/freehand/python/"
 
+# --- stage: the vendored packages on the bundled interpreter's own path -----
+# The launcher adds /opt/freehand/lib itself, but Freehand also starts this
+# interpreter as `python3.12 -m freehand ...`: the MCP and web daemons, the
+# terminal child, the ACP MCP bridge, and the MCP command shown to the model.
+# A .pth in the bundled site-packages lets those import freehand. PYTHONPATH
+# would instead reach every Python the agent runs and shadow its packages.
+SITE_PACKAGES="$STAGE/opt/freehand/python/lib/python3.12/site-packages"
+[ -d "$SITE_PACKAGES" ] || { echo "no site-packages in the bundled Python: $SITE_PACKAGES" >&2; exit 1; }
+echo /opt/freehand/lib > "$SITE_PACKAGES/freehand.pth"
+
 # --- stage: launcher -------------------------------------------------------
 cat > "$STAGE/usr/bin/freehand" <<'LAUNCHER'
 #!/bin/sh

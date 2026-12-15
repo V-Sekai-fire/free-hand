@@ -112,3 +112,23 @@ def test_install_sh_builds_from_the_github_source_unless_told_otherwise(tmp_path
     log.unlink()
     run(FREEHAND_INSTALL_SPEC=str(tmp_path / "checkout"))
     assert f"tool install --upgrade --python 3.12 {tmp_path / 'checkout'}" in log.read_text()
+
+
+def test_the_bundled_python_finds_freehand_without_the_launcher(tmp_path):
+    # Freehand re-runs its interpreter as `python3.12 -m freehand ...` (MCP daemon, terminal child, the MCP hint);
+    # only the launcher put /opt/freehand/lib on sys.path, so on the .rpm/.deb those failed: "No module named freehand".
+    import subprocess
+    script = (Path(__file__).resolve().parents[1] / "packaging" / "build.sh").read_text()
+    assert 'SITE_PACKAGES="$STAGE/opt/freehand/python/lib/python3.12/site-packages"' in script
+    assert 'echo /opt/freehand/lib > "$SITE_PACKAGES/freehand.pth"' in script
+    # A .pth line in a site directory puts that directory on sys.path, -P (the launcher's flag) or not.
+    site, lib = tmp_path / "site-packages", tmp_path / "lib"
+    (lib / "pth_probe_pkg").mkdir(parents=True)
+    (lib / "pth_probe_pkg" / "__init__.py").write_text("")
+    site.mkdir()
+    (site / "freehand.pth").write_text(f"{lib}\n")
+    probe = f"import site; site.addsitedir({str(site)!r}); import pth_probe_pkg"
+    # -P arrived in Python 3.11; the bundled 3.12 has it, the 3.10 test job does not.
+    safe_path = ["-P"] if sys.version_info >= (3, 11) else []
+    assert subprocess.run([sys.executable, *safe_path, "-c", probe]).returncode == 0
+
