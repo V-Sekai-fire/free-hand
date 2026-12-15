@@ -6,6 +6,15 @@ All notable changes to Freehand are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.1.5-0.20261215182804-aafd749c3dbc] - 2026-12-15
+
+A pre-release of `main` at aafd749, named by its Go pseudo-version (Python: `0.1.5a20261215182804`).
+
+### Fixed
+- On the `.rpm` and `.deb`, the bundled Python finds Freehand without the `/usr/bin/freehand` launcher: `build.sh`
+  writes `freehand.pth` into its site-packages, so `python3.12 -m freehand` works for the MCP command in the
+  context, persistent MCP servers, the web daemon, the terminal child and the ACP MCP bridge (#13).
+
 ## [0.1.5-0.20261213014452-1afa46ea3a4e] - 2026-12-13
 
 A pre-release of `main` at 1afa46e, named by its Go pseudo-version (Python: `0.1.5a20261213014452`).
