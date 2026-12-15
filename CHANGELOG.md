@@ -6,6 +6,18 @@ All notable changes to Freehand are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.1.5-0.20261215185636-0e7677c4c102] - 2026-12-15
+
+A pre-release of `main` at 0e7677c, named by its Go pseudo-version (Python: `0.1.5a20261215185636`).
+
+### Added
+- The terminal's `/login` list offers "Continue with Claude" (a Claude Pro/Max plan): it shows the claude.ai link and
+  asks for the code claude.ai shows, so it works over SSH too; `/logout` removes the Claude sign-in (#15).
+
+### Fixed
+- A connection signed with the Claude Pro/Max sign-in is no longer asked for an Anthropic API key: its models are
+  listed with the plan's token, and the status, banner and sidebar name the "Claude Pro/Max plan" (#14).
+
 ## [0.1.5-0.20261215182804-aafd749c3dbc] - 2026-12-15
 
 A pre-release of `main` at aafd749, named by its Go pseudo-version (Python: `0.1.5a20261215182804`).
