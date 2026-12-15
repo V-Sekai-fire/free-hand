@@ -30,9 +30,9 @@ freehand update           # upgrade with whichever tool installed Freehand
 
 Without a ChatGPT sign-in, the OpenAI API key is used: `OPENAI_API_KEY`, or the one saved with
 `freehand login openai`. With nothing to sign in with, an interactive session opens on the choices (continue with
-ChatGPT, paste an OpenAI or an Anthropic API key, or how to set up a gateway or a local server) and sends nothing
-until one is there; a pasted key is typed unseen and kept in `~/.freehand/auth.json` only. `/login` brings the same
-list back at any time.
+ChatGPT or Claude, paste an OpenAI or an Anthropic API key, or how to set up a gateway or a local server) and sends
+nothing until one is there; a pasted key is typed unseen and kept in `~/.freehand/auth.json` only. `/login` brings
+the same list back at any time.
 
 ## Providers
 
@@ -105,8 +105,8 @@ sharing.
 | `/status`, `/usage` | model, credentials, context, token use, MCP servers and skills |
 | `/new` (or `/clear`), `/rename` | start a fresh session (in the same folder, as trusted as this one), name this one |
 | `/mcp` | your MCP servers; pick one to list its tools (`/mcp NAME`) |
-| `/login` | continue with ChatGPT or paste an API key (typed unseen) |
-| `/logout` | remove the ChatGPT sign-in or a saved key; asks which when there are several |
+| `/login` | continue with ChatGPT or Claude, or paste an API key (typed unseen) |
+| `/logout` | remove the ChatGPT or Claude sign-in or a saved key; asks which when there are several |
 | `/help`, `/quit` (or `/exit`) | commands by group and the keys; leave |
 
 With `auto`, supported terminals notify Freehand when their appearance changes. Other terminals are detected at
