@@ -57,6 +57,7 @@ try:                                   # imported as freehand.runtime.agent
     from . import progress as _progress
     from . import shellenv as _shellenv
     from . import calltrace as _trace
+    from . import jobs as _jobs
 except ImportError:                    # run as a script (container mode): its own directory holds the siblings
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import auth as _auth  # noqa: E402
@@ -65,6 +66,7 @@ except ImportError:                    # run as a script (container mode): its o
     import progress as _progress  # noqa: E402
     import shellenv as _shellenv  # noqa: E402
     import calltrace as _trace  # noqa: E402
+    import jobs as _jobs  # noqa: E402
 # Re-exported: the stream helpers live with the providers.
 StreamFailure, StreamInterrupted = _providers.StreamFailure, _providers.StreamInterrupted
 iter_sse, read_stream = _providers.iter_sse, _providers.read_stream
@@ -304,14 +306,19 @@ def _tool_specs(user: str) -> list[dict[str, Any]]:
         "name": "bash",
         "description": (
             f"Run a bash command (bash -lc) as {user} in the workdir from config.json. Returns combined stdout+stderr and the "
-            "exit code; the process group is killed after timeout_s seconds (default from config.json). For a job that "
-            "should keep running, start it detached and log to a file: nohup CMD > LOG 2>&1 &  then read LOG later."
+            "exit code; the process group is killed after timeout_s seconds (default from config.json). With "
+            "background_after_s the call waits at most that long instead, and a command still running then keeps "
+            "running as a numbered job of this session: `freehand jobs` lists them, `freehand jobs wait N` waits for "
+            "job N and prints its output, `freehand jobs tail N` shows its output so far, `freehand jobs kill N` "
+            "stops it; a note tells you when a job finishes. Jobs stop when this session's process exits."
         ),
         "parameters": {
             "type": "object",
             "properties": {
                 "command": {"type": "string"},
                 "timeout_s": {"type": "integer", "description": "seconds before the command is killed"},
+                "background_after_s": {"type": "integer", "description": "seconds to wait before leaving the "
+                                       "command running as a background job (0: start it as a job at once)"},
             },
             "required": ["command"],
             "additionalProperties": False,
@@ -732,6 +739,7 @@ class Agent:
         self.edited_pending: bool = False   # an edited transcript has not yet been accepted by the API
         self.context_est: int | None = None # the estimated context after an edit, until a request reports usage
         self.notes: list[str] = []          # harness notes queued for the next turn
+        self.jobs = _jobs.Jobs(root)        # bash calls left running (background_after_s)
         self.meta: dict[str, Any] = {
             "turn": 0, "t0": now(), "status": "running", "finish_summary": None, "model_calls": 0,
             "input_tokens": 0, "cached_tokens": 0, "cache_write_tokens": 0, "output_tokens": 0, "reasoning_tokens": 0,
@@ -971,6 +979,7 @@ class Agent:
         self.provider.add_note(self, text)
 
     def flush_notes(self) -> None:
+        self.notes.extend(self.jobs.finish_notes())
         if self.notes:
             self.append_note("\n".join(self.notes))
             self.notes = []
@@ -1521,6 +1530,16 @@ class Agent:
             return f"bash: timeout_s must be a number of seconds, got {json.dumps(raw_timeout)[:200]}; the command was not run"
         if timeout < 1 or timeout > 86400:
             return f"bash: timeout_s must be between 1 and 86400 seconds, got {timeout}; the command was not run"
+        background_after: int | None = None
+        if args.get("background_after_s") is not None:
+            try:
+                background_after = int(float(args["background_after_s"]))
+            except (TypeError, ValueError):
+                return (f"bash: background_after_s must be a number of seconds, got "
+                        f"{json.dumps(args['background_after_s'])[:200]}; the command was not run")
+            if background_after < 0 or background_after > 86400:
+                return (f"bash: background_after_s must be between 0 and 86400 seconds, got {background_after}; "
+                        "the command was not run")
         cwd = self.cfg.get("workdir") or "/app"
         Path(cwd).mkdir(parents=True, exist_ok=True)
         outfile = self.out_path(k)
@@ -1535,7 +1554,8 @@ class Agent:
         with open(outfile, "wb") as f:
             f.write(f"$ {cmd}\n".encode())
             f.flush()
-            argv = [shell, "-lc", cmd]
+            argv = ([shell, "-lc", cmd] if background_after is None
+                    else _jobs.wrapped_argv(shell, cmd, _jobs.exit_file_for(outfile)))
             p = subprocess.Popen(argv, cwd=cwd, stdout=f, stderr=subprocess.STDOUT,
                                  stdin=subprocess.DEVNULL, start_new_session=True, env=env)
             with self._cancel_lock:
@@ -1547,8 +1567,9 @@ class Agent:
                 except (ProcessLookupError, PermissionError):
                     pass
             killed = False
+            job: dict[str, Any] | None = None
             try:
-                rc = p.wait(timeout=timeout)
+                rc = p.wait(timeout=timeout if background_after is None else background_after)
             except KeyboardInterrupt:          # the person interrupted: the command's own session never sees Ctrl-C
                 try:
                     os.killpg(p.pid, signal.SIGKILL)
@@ -1557,18 +1578,22 @@ class Agent:
                 p.wait()
                 raise
             except subprocess.TimeoutExpired:
-                killed = True
-                try:
-                    os.killpg(p.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                rc = p.wait()
+                if background_after is not None:   # left running: the model chose to go on without it
+                    job = self.jobs.adopt(p, cmd, outfile, t1)
+                    rc = None
+                else:
+                    killed = True
+                    try:
+                        os.killpg(p.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    rc = p.wait()
             finally:
                 with self._cancel_lock:
                     self._proc = None
         self._check_cancel()                   # cancel() killed it: the turn ends, the output is not shown to the model
         dur = now() - t1
-        if self.post_bash_hook:
+        if self.post_bash_hook and job is None:
             try:
                 self.post_bash_hook(cmd, rc, dur)
             except Exception:  # noqa: BLE001
@@ -1585,9 +1610,14 @@ class Agent:
         prefix = f"$ {cmd}\n"
         text = text[len(prefix):] if text.startswith(prefix) else text
         self.meta["bash_calls"] += 1
-        self.journal("tool_result", tool="bash", exit_code=rc, killed=killed, duration_s=round(dur, 1), chars=len(text), output=str(outfile))
+        self.journal("tool_result", tool="bash", exit_code=rc, killed=killed, duration_s=round(dur, 1), chars=len(text), output=str(outfile),
+                     job=job["id"] if job else None)
         shown = truncate_middle(text, int(self.cfg.get("tool_output_max_chars") or 40000), str(outfile))
-        tail = f"[killed after {timeout}s timeout]" if killed else f"[exit {rc}, {dur:.1f}s]"
+        if job is not None:
+            tail = (f"[still running as job {job['id']} after {dur:.0f}s; output {outfile}; "
+                    f"`freehand jobs wait {job['id']}` waits for it]")
+        else:
+            tail = f"[killed after {timeout}s timeout]" if killed else f"[exit {rc}, {dur:.1f}s]"
         return (shown.rstrip("\n") + "\n" if shown.strip() else "") + tail
 
     @contextlib.contextmanager

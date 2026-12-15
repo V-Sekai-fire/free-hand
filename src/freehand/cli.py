@@ -828,6 +828,55 @@ def cmd_trace(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_jobs(args: argparse.Namespace) -> int:
+    """A session's background jobs (the bash tool's background_after_s), from inside that session's bash."""
+    from freehand.runtime import jobs as job_store
+    session = args.session or os.environ.get("FREEHAND_SESSION")
+    if not session:
+        print("freehand jobs: no session; run it from a Freehand bash call, or pass --session DIR", file=sys.stderr)
+        return 2
+    store = job_store.Jobs(Path(session))
+    action = args.action or "list"
+    if action == "list":
+        records = store.records()
+        for r in records:
+            took = time.time() - float(r.get("started", time.time()))
+            print(f"{r['id']}  {store.status(r):<28} {took:>7.0f}s  {r['command'][:100]}")
+        if not records:
+            print("No jobs in this session.")
+        return 0
+    if args.job is None:
+        print(f"freehand jobs {action}: which job? (a number from `freehand jobs`)", file=sys.stderr)
+        return 2
+    record = store.get(args.job)
+    if record is None:
+        print(f"freehand jobs: no job {args.job} in this session", file=sys.stderr)
+        return 2
+    output = Path(record["output"])
+
+    def show() -> None:
+        text = output.read_text(errors="replace") if output.exists() else ""
+        prefix = f"$ {record['command']}\n"
+        sys.stdout.write(text[len(prefix):] if text.startswith(prefix) else text)
+        sys.stdout.flush()
+
+    if action == "tail":
+        show()
+        print(f"[job {record['id']}: {store.status(record)}]")
+        return 0
+    if action == "kill":
+        stopped = store.kill(record)
+        print(f"[job {record['id']}: {'killed' if stopped else store.status(record)}]")
+        return 0
+    store.wait(record)                     # action == "wait": until it ends; this call's own limits still apply
+    record = store.get(args.job) or record
+    store.mark_noted(record)
+    show()
+    print(f"[job {record['id']}: {store.status(record)}]")
+    code = store.exit_code(record)
+    return code if code is not None else 1
+
+
 def cmd_skills(args: argparse.Namespace) -> int:
     """The skills a session started here would be told about, and where they are looked for."""
     from freehand import session
@@ -1306,6 +1355,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("-o", "--output", help="--request: write to this file instead of stdout")
     p.set_defaults(func=cmd_trace)
     sub.add_parser("skills", help="list the skills a session here is told about").set_defaults(func=cmd_skills)
+    p = sub.add_parser("jobs", help="a session's background jobs: list, wait N, tail N, kill N")
+    p.add_argument("action", nargs="?", choices=["list", "wait", "tail", "kill"])
+    p.add_argument("job", nargs="?", type=int)
+    p.add_argument("--session", help="the session directory (default $FREEHAND_SESSION)")
+    p.set_defaults(func=cmd_jobs)
     p = sub.add_parser("mcp", help="MCP servers: list, add, remove; `tools` and `call` reach one from a command")
     p.set_defaults(func=cmd_mcp)
     m = p.add_subparsers(dest="action")
