@@ -13,7 +13,7 @@ from freehand.runtime.agent import tool_specs
 def test_tool_protocol_always_requires_description_and_returns_fresh_specs():
     specs = tool_specs("someone")
     params = specs[0]["parameters"]
-    assert set(params["properties"]) == {"command", "timeout_s", "description"}
+    assert set(params["properties"]) == {"command", "timeout_s", "background_after_s", "description"}
     assert params["required"] == ["command", "description"]
     description = params["properties"]["description"]
     assert description["type"] == "string"

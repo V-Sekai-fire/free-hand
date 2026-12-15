@@ -828,6 +828,12 @@ def cmd_trace(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_jobs(args: argparse.Namespace) -> int:
+    """A session's background jobs (the bash tool's background_after_s), from inside that session's bash."""
+    from freehand.runtime import jobs as job_store
+    return job_store.run(args.action, args.job, args.session)
+
+
 def cmd_skills(args: argparse.Namespace) -> int:
     """The skills a session started here would be told about, and where they are looked for."""
     from freehand import session
@@ -1306,6 +1312,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("-o", "--output", help="--request: write to this file instead of stdout")
     p.set_defaults(func=cmd_trace)
     sub.add_parser("skills", help="list the skills a session here is told about").set_defaults(func=cmd_skills)
+    p = sub.add_parser("jobs", help="a session's background jobs: list, wait N, tail N, kill N")
+    from freehand.runtime import jobs as job_store
+    job_store.add_arguments(p)
+    p.set_defaults(func=cmd_jobs)
     p = sub.add_parser("mcp", help="MCP servers: list, add, remove; `tools` and `call` reach one from a command")
     p.set_defaults(func=cmd_mcp)
     m = p.add_subparsers(dest="action")
