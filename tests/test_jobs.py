@@ -8,7 +8,8 @@ from pathlib import Path
 
 from fakes import FakeResponses, call, load_runtime, make_session, say, transcript
 
-FREEHAND = f"{sys.executable} -m freehand"
+FREEHAND = "freehand"                       # the model's own words; a container runtime serves them with a shim
+PACKAGED_FREEHAND = f"{sys.executable} -m freehand"
 
 
 def outputs(h):
@@ -80,7 +81,7 @@ def test_a_command_that_ends_in_time_is_an_ordinary_result(tmp_path):
 
 def test_the_model_kills_a_job(tmp_path):
     srv = FakeResponses([[call("bash", 1, command="sleep 30", background_after_s=0)],
-                         [call("bash", 2, command=f"{FREEHAND} jobs kill 1; {FREEHAND} jobs list")],
+                         [call("bash", 2, command=f"{PACKAGED_FREEHAND} jobs kill 1; {PACKAGED_FREEHAND} jobs list")],
                          [say("ok")]])
     try:
         h = make_session(tmp_path, srv.url)
@@ -129,3 +130,15 @@ def test_the_bash_tool_offers_background_after_s(tmp_path):
     bash = next(t for t in srv.requests[0]["tools"] if t["name"] == "bash")
     assert "background_after_s" in bash["parameters"]["properties"]
     assert "freehand jobs wait N" in bash["description"]
+
+
+def test_a_container_runtime_serves_freehand_jobs_and_nothing_else(tmp_path):
+    srv = FakeResponses([[call("bash", 1, command="freehand jobs; freehand mcp list; echo rc=$?")], [say("ok")]])
+    try:
+        h = make_session(tmp_path, srv.url)
+        assert load_runtime(h).Agent(h).run() == 0
+    finally:
+        srv.close()
+    out = outputs(h)[0]
+    assert "No jobs in this session." in out
+    assert "only `freehand jobs` is installed with this runtime" in out and "rc=127" in out

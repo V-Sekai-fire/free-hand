@@ -3,15 +3,21 @@
 A job runs under a wrapper that writes the command's exit code to a file next to its output, so any process (the
 agent, or `freehand jobs` run from the model's own bash) can tell whether it finished, and with what, without being
 its parent. Waiting blocks on the process itself (a pidfd on Linux, kqueue on macOS), not on a sleep loop. Jobs belong
-to the Freehand process that started them and are stopped when it exits."""
+to the Freehand process that started them and are stopped when it exits.
+
+`freehand jobs` runs main() below; in a task container, where only this runtime is installed, the agent puts a
+`freehand` shim on bash's PATH that runs this file as a script (shim_dir)."""
 from __future__ import annotations
 
+import argparse
 import atexit
 import json
 import os
 import select
+import shlex
 import signal
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -161,6 +167,93 @@ class Jobs:
                 self.kill(record)
 
 
+# ---- `freehand jobs` ------------------------------------------------------------------------------------------- #
+def run(action: Optional[str], number: Optional[int], session: Optional[str]) -> int:
+    """`freehand jobs [list|wait N|tail N|kill N]`, from inside the session's own bash."""
+    session = session or os.environ.get("FREEHAND_SESSION")
+    if not session:
+        print("freehand jobs: no session; run it from a Freehand bash call, or pass --session DIR", file=sys.stderr)
+        return 2
+    store = Jobs(Path(session))
+    action = action or "list"
+    if action == "list":
+        records = store.records()
+        for r in records:
+            took = time.time() - float(r.get("started", time.time()))
+            print(f"{r['id']}  {store.status(r):<28} {took:>7.0f}s  {r['command'][:100]}")
+        if not records:
+            print("No jobs in this session.")
+        return 0
+    if number is None:
+        print(f"freehand jobs {action}: which job? (a number from `freehand jobs`)", file=sys.stderr)
+        return 2
+    record = store.get(number)
+    if record is None:
+        print(f"freehand jobs: no job {number} in this session", file=sys.stderr)
+        return 2
+    output = Path(record["output"])
+
+    def show() -> None:
+        text = output.read_text(errors="replace") if output.exists() else ""
+        prefix = f"$ {record['command']}\n"
+        sys.stdout.write(text[len(prefix):] if text.startswith(prefix) else text)
+        sys.stdout.flush()
+
+    if action == "tail":
+        show()
+        print(f"[job {record['id']}: {store.status(record)}]")
+        return 0
+    if action == "kill":
+        stopped = store.kill(record)
+        print(f"[job {record['id']}: {'killed' if stopped else store.status(record)}]")
+        return 0
+    store.wait(record)                     # action == "wait": until it ends; this call's own limits still apply
+    record = store.get(number) or record
+    store.mark_noted(record)
+    show()
+    print(f"[job {record['id']}: {store.status(record)}]")
+    code = store.exit_code(record)
+    return code if code is not None else 1
+
+
+def add_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("action", nargs="?", choices=["list", "wait", "tail", "kill"])
+    parser.add_argument("job", nargs="?", type=int)
+    parser.add_argument("--session", help="the session directory (default $FREEHAND_SESSION)")
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = argparse.ArgumentParser(prog="freehand jobs", description="this session's background jobs")
+    add_arguments(parser)
+    args = parser.parse_args(argv)
+    return run(args.action, args.job, args.session)
+
+
+def shim_dir(session: Path) -> Path:
+    """A directory holding a `freehand` that serves `freehand jobs` with this file, for a session whose runtime runs
+    without the freehand package (container mode), so the bash tool's description is true there too."""
+    bin_dir = Path(session) / ".state" / "bin"
+    shim = bin_dir / "freehand"
+    runner = f"{shlex.quote(sys.executable)} {shlex.quote(str(Path(__file__).resolve()))}"
+    script = (
+        "#!/bin/sh\n"
+        "# `freehand jobs` for this session's runtime; the rest of the freehand command is not installed here.\n"
+        f'if [ "$1" = jobs ]; then shift; exec {runner} "$@"; fi\n'
+        'echo "freehand: only \\`freehand jobs\\` is installed with this runtime" >&2\n'
+        "exit 127\n"
+    )
+    try:
+        if not shim.is_file() or shim.read_text() != script:
+            bin_dir.mkdir(parents=True, exist_ok=True)
+            tmp = shim.with_name("freehand.tmp")
+            tmp.write_text(script)
+            tmp.chmod(0o755)
+            os.replace(tmp, shim)
+    except OSError:
+        pass
+    return bin_dir
+
+
 def _is_zombie(pid: int) -> bool:
     try:
         with open(f"/proc/{pid}/stat") as f:
@@ -202,3 +295,7 @@ def _wait_pid(pid: int, timeout: Optional[float]) -> bool:
             return True
         time.sleep(0.2)
     return False
+
+
+if __name__ == "__main__":
+    sys.exit(main())

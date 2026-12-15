@@ -58,6 +58,7 @@ try:                                   # imported as freehand.runtime.agent
     from . import shellenv as _shellenv
     from . import calltrace as _trace
     from . import jobs as _jobs
+    PACKAGED = True
 except ImportError:                    # run as a script (container mode): its own directory holds the siblings
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import auth as _auth  # noqa: E402
@@ -67,6 +68,7 @@ except ImportError:                    # run as a script (container mode): its o
     import shellenv as _shellenv  # noqa: E402
     import calltrace as _trace  # noqa: E402
     import jobs as _jobs  # noqa: E402
+    PACKAGED = False                   # no `freehand` command beside it: bash gets a shim for `freehand jobs`
 # Re-exported: the stream helpers live with the providers.
 StreamFailure, StreamInterrupted = _providers.StreamFailure, _providers.StreamInterrupted
 iter_sse, read_stream = _providers.iter_sse, _providers.read_stream
@@ -1545,6 +1547,8 @@ class Agent:
         outfile = self.out_path(k)
         env = _shellenv.filter_env(dict(os.environ), self.cfg.get("shell_environment_policy"))
         env["FREEHAND_SESSION"] = str(self.h)
+        if not PACKAGED:
+            env["PATH"] = os.pathsep.join([str(_jobs.shim_dir(self.h)), env.get("PATH") or os.defpath])
         if self.pre_bash_hook:
             blocked = self.pre_bash_hook(cmd)
             if blocked:
