@@ -72,8 +72,8 @@ COMMAND_GROUPS = [
         "/usage": "this session's tokens and cost (and your ChatGPT plan's page)",
     }),
     ("Setup", {
-        "/login": "sign in with ChatGPT, or save an OpenAI or Anthropic API key",
-        "/logout": "remove the ChatGPT sign-in or a saved API key",
+        "/login": "sign in with ChatGPT or Claude, or save an OpenAI or Anthropic API key",
+        "/logout": "remove the ChatGPT or Claude sign-in or a saved API key",
         "/mcp": "your MCP servers and their tools",
         "/skills": "the skills a new session here is told about",
         "/theme": "dark or light colours, or auto (the terminal's)",
@@ -2543,6 +2543,7 @@ class Interactive:
         this session has it afterwards."""
         missing = session.credentials_problem(self.agent.cfg) is not None
         rows = [("Continue with ChatGPT", "your Plus or Pro plan; opens the browser"),
+                ("Continue with Claude", "your Pro or Max plan; opens the browser, then asks for its code"),
                 ("Paste an OpenAI API key", "kept in auth.json, never shown"),
                 ("Paste an Anthropic API key", "for Claude models; kept the same way"),
                 ("Another service: OpenRouter, DeepSeek, Gemini…", "paste its API key; or a gateway or local server"),
@@ -2550,7 +2551,7 @@ class Interactive:
         pick = self.select("Set up Freehand" if missing else "Sign in", rows, filterable=False,
                            subtitle=("Nothing to sign requests with yet. " if missing else "")
                            + "Pick how the model is reached; /login brings this list back.")
-        if pick == 3:
+        if pick == 4:
             other = [k for k in (*cli.KEY_SERVICES, *cli.GOOGLE_SERVICES) if k not in ("openai", "anthropic")]
             rows = [((cli.KEY_SERVICES.get(k) or cli.GOOGLE_SERVICES[k])[0],
                      str(session.SERVICES.get(k, {}).get("model") or "")) for k in other]
@@ -2570,13 +2571,15 @@ class Interactive:
                      "that serves several model families. `freehand login --key-env NAME` saves its key.\n"
                      f"How to: docs/gateway.md · {GATEWAY_DOC}")
             return not missing
-        if pick == 4:
+        if pick == 5:
             import argparse
             cli.login_copilot(argparse.Namespace(no_browser=False, default=True))
         elif pick == 0:
             self.login_chatgpt()
-        elif pick in (1, 2):
-            self.login_key(("openai", "anthropic")[pick - 1])
+        elif pick == 1:
+            self.login_claude()
+        elif pick in (2, 3):
+            self.login_key(("openai", "anthropic")[pick - 2])
         ready = self.adopt_credentials() if pick is not None else not missing
         if missing and not ready:
             self.say("Nothing to sign requests with yet: /login brings the choices back.", "warn")
@@ -2616,6 +2619,59 @@ class Interactive:
         if first:
             self.say("You're using your ChatGPT plan — Freehand's requests count toward your ChatGPT plan "
                      f"usage. Manage usage: {auth.USAGE_URL}", "bold")
+
+    def login_claude(self) -> None:
+        """The Claude Pro/Max sign-in, as `freehand login claude` runs it: claude.ai shows a code instead of coming
+        back to this machine, so it works over SSH too, and the code is asked for here. The exchange runs beside the
+        screen, which waits for it."""
+        import queue
+        store, said, codes, result = auth.Store(), queue.Queue(), queue.Queue(), {}
+
+        def run() -> None:
+            try:
+                auth.anthropic_login(store, notify=said.put, read_code=codes.get)
+            except auth.AuthError as exc:
+                result["error"] = str(exc)
+            except Exception:  # noqa: BLE001  the network, said without its text
+                result["error"] = "the token exchange failed"
+            finally:
+                said.put(None)
+        worker = threading.Thread(target=run, name="freehand-claude-signin", daemon=True)
+        worker.start()
+        text = said.get()
+        if text is None:
+            self.say(f"Sign-in failed: {result.get('error')}", "err")
+            return
+        words, _, url = text.partition("\n")
+        self.say(words)
+        # The link as one line of its own with nothing before it: copied from the screen, it still opens.
+        self.c.print(Text(url, style="accent"), overflow="fold", crop=False)
+        if url and self.prompt is not None:
+            tui.copy_to_clipboard(url, self.prompt.app.output)
+            self.say("The link is on the clipboard too.", "dim")
+        code = self.ask("Code from the browser", "claude.ai shows it after you authorize Freehand; paste it here.")
+        codes.put((code or "").strip())
+        if not (code or "").strip():
+            self.say("No code given; nothing was changed.", "dim")
+            return
+        done, _ = self.wait("Finishing the Claude sign-in", lambda: worker.join(70))
+        if not done:
+            self.say("Stopped waiting; the sign-in may still finish in the background.", "dim")
+            return
+        if result.get("error") or worker.is_alive():
+            self.say(f"Sign-in failed: {result.get('error') or 'no answer from claude.ai'}", "err")
+            return
+        self.say("Signed in with your Claude Pro/Max plan.", "ok")
+        from freehand.runtime import copilot
+        others = store.has_login() or copilot.ready() or any(providers.api_key(v[2]) for v in cli.KEY_SERVICES.values())
+        if not others or self.select("Use Claude Pro/Max for new sessions?", [
+                ("Yes", "new sessions use Claude and its models on your plan"),
+                ("No", "keep the provider you have; Settings or `freehand login claude --default` switch later")],
+                filterable=False) == 0:
+            dropped = session.set_default_provider(providers.ANTHROPIC, {"auth": "claude"})
+            where = short_path(session.settings_path())
+            gone = f" (removed the previous provider's {', '.join(dropped)} from {where})" if dropped else ""
+            self.say(f"New sessions use Claude Pro/Max{gone}.", "dim")
 
     def ask_places(self, service: str, label: str) -> dict[str, str] | None:
         """What the service's address leaves open (a region, a resource, a project); None when the person stops or
@@ -2715,17 +2771,19 @@ class Interactive:
         found: list[tuple[str, str, str]] = []            # (what to remove, label, detail)
         if acct and acct.get("refresh_token"):
             found.append(("chatgpt", "ChatGPT sign-in", str(acct.get("email") or "")))
+        if store.has_anthropic_login():
+            found.append(("claude", "Claude Pro/Max sign-in", "your Claude plan"))
         for name in sorted(store.api_keys()):
             service = next((v[0] for v in cli.KEY_SERVICES.values() if v[2] == name), None)
             found.append((name, f"{service} API key" if service else f"API key {name}", f"saved as {name}"))
         if not found:
-            self.say("Nothing to remove: no ChatGPT sign-in and no saved API key."
+            self.say("Nothing to remove: no ChatGPT or Claude sign-in and no saved API key."
                      + (" A key in the environment is not Freehand's to remove." if self.credentials() else ""), "dim")
             return
         chosen = found
         if len(found) > 1:
             rows = [(label, detail) for _, label, detail in found]
-            rows.append(("All of them", "the sign-in and every saved key"))
+            rows.append(("All of them", "every sign-in and every saved key"))
             pick = self.select("Remove which credential?", rows, filterable=False,
                                subtitle="It is removed from auth.json; a key in the environment is not touched.")
             if pick is None:
@@ -2737,6 +2795,9 @@ class Interactive:
                 self.say("Signed out of ChatGPT." if done and revoked else
                          "Signed out of ChatGPT here; revocation was not confirmed." if done else
                          "Still revoking the ChatGPT sign-in in the background.")
+            elif what == "claude":
+                auth.anthropic_logout(store)
+                self.say("Removed the Claude Pro/Max sign-in.")
             else:
                 store.set_api_key(what, None)
                 self.say(f"Removed the saved {label}." + (f" {what} is still set in the environment and stays in use."

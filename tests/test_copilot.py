@@ -440,8 +440,8 @@ def test_tui_copilot_login_is_offered_without_changing_other_choices(monkeypatch
     picked = []
     agent = NS(cfg={"provider": "copilot"})
     def choose(title, rows, **kwargs):
-        assert rows[0][0] == "Continue with ChatGPT" and "Copilot" in rows[4][0]
-        return 4
+        assert rows[0][0] == "Continue with ChatGPT" and "Copilot" in rows[5][0]
+        return 5
     fake = NS(agent=agent, select=choose, adopt_credentials=lambda: True, say=lambda *args: None)
     monkeypatch.setattr(cli, "login_copilot", lambda args: picked.append(args.default))
     assert ui.Interactive.login(fake)
