@@ -429,10 +429,12 @@ def models_cache() -> dict[str, Any]:
 
 
 def refresh_models(token: str, api_base: str, provider: str = providers.RESPONSES,
-                   timeout: float = 60) -> list[dict[str, Any]]:
-    """Fetch the model list with its metadata (context windows) and cache it in $FREEHAND_HOME/models.json."""
+                   timeout: float = 60, oauth: bool = False) -> list[dict[str, Any]]:
+    """Fetch the model list with its metadata (context windows) and cache it in $FREEHAND_HOME/models.json.
+    *oauth*: *token* is the Claude Pro/Max sign-in's, not an Anthropic API key."""
     if provider == providers.ANTHROPIC:
-        with providers.anthropic_client(token, api_base, max_retries=0, timeout=timeout) as client:
+        plan = {"oauth": True} if oauth else {}          # an API key's call stays as it was
+        with providers.anthropic_client(token, api_base, max_retries=0, timeout=timeout, **plan) as client:
             # One page is enough for discovery; iterating the SDK pager can issue unbounded requests.
             models = [{"slug": m.id, "display_name": m.display_name, "context_window": m.max_input_tokens,
                        "visibility": "list"} for m in client.models.list(limit=1000).data]

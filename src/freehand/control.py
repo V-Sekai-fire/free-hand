@@ -356,7 +356,8 @@ class Controller:
                                                                      or text.endswith("no API key")):
             return f"Using {self.agent.cfg.get('api_base') or 'the configured service'}"
         return (text.replace("/login, or set", "sign in under Settings, or set")
-                .replace("no key: freehand login anthropic", "no key: add one under Settings"))
+                .replace("no key: freehand login anthropic", "no key: add one under Settings")
+                .replace("not signed in: freehand login claude", "not signed in: sign in under Settings"))
 
     # ---- another process at work on this session ------------------------------------------------------------------ #
     def _journal_size(self) -> int:
