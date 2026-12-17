@@ -146,3 +146,59 @@ are. Ending a sandbox is the only destructive operation, and it ends the process
   the last turn.
 - **Credentials.** `--bao` per session, not per home: a background session that mints GitHub tokens should
   be the one that has them, and the others should not.
+
+## The opposite of a fork: absorbing a branch
+
+A fork makes one session two. Its inverse takes two sessions and makes one, and it is a different operation
+from a merge, because a fork has a fact a merge does not: **the two share a known prefix**. ` session.fork`
+copies the transcript, the journal, the message records, the images and the snapshots at the moment it runs,
+so every item before the fork point is byte-identical in both, and everything after is the branch's own.
+
+### Finding the fork point
+
+Not a stored pointer — a comparison. Both sessions hold `transcript.json` and a `transcript_sha` in
+`.state/meta.json`; the fork point is the longest common prefix of the two item lists, by item identity.
+The journal agrees: it is copied verbatim, so the two journals share a prefix of records too. When the
+prefixes differ in length by more than the items each side added, one of them was edited after the fork,
+and the operation says so rather than guessing.
+
+### The two cases
+
+**One side moved on** — the common case. `A` sat idle after the fork and `B` did the work. Absorbing puts
+`B`'s suffix onto `A`: `A` keeps its identity (id, title, config, its snapshot lineage) and its conversation
+continues from `B`'s. `B` is marked absorbed and leaves the lists, its directory kept under `trash/` as
+` session.trash` already does, so a mistake can be undone by moving it back.
+
+    freehand absorb B          # into the session in this folder that B was forked from
+    freehand absorb B --into A # or name the target
+
+**Both sides moved on** — a real merge, and it needs a rule you choose, not one the tool invents:
+
+    freehand absorb B --merge ours    # A's turns after the fork point, then B's
+    freehand absorb B --merge theirs  # B's, then A's
+    freehand absorb B --merge discard-a   # B's alone, A's after the point dropped
+    freehand absorb B --merge discard-b   # A's alone
+
+Interleaving two lines of work by timestamp is not offered. It produces a transcript that never happened:
+turns that refer to answers given later, tool results before the edit they describe. A merge here is a
+concatenation with a stated order, and the transcript says which.
+
+### What absorbing does and does not carry
+
+- **The files are already shared.** A fork does not copy the working tree; both sessions work on the same
+  folder. So there is no file merge, and nothing to un-share.
+- **Snapshots are per session.** ` snapshots.git` is copied at the fork and each side commits to its own
+  after. Absorbing keeps the target's lineage and records the source's commits as a note in the transcript,
+  because silently rewriting which history a session claims is the kind of quiet lie that costs a week.
+- **Config stays with the target.** The point of absorbing into `A` is keeping `A`'s model, knobs and title.
+  `B`'s config is kept in the absorbed directory, not merged in.
+- **The journal is appended, not rewritten.** `A`'s journal gains the records of `B`'s turns after the fork
+  point, with a record saying they came from `B`. The transcript stays the thing a window renders; the
+  journal stays the audit.
+
+### Why this is the inverse and not a copy
+
+A copy leaves two sessions that agree, and the next edit divergence is invisible. Absorbing removes the
+duplicate: one session, one list entry, one lineage, and a record of where the other one went. The fork
+point remains findable afterwards, because the common prefix is still there — so `absorb` can be undone by
+forking again at the same point.
