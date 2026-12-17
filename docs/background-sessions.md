@@ -84,3 +84,65 @@ a new mechanism: a session whose last journal entry is an unanswered `ask` is in
 session is in the background when no window claims it and its turn is running or it has an unanswered
 question. That gives the swap without touching the lock, the daemon, or the UI, and it is testable: start a
 turn, detach, list, and swap back.
+
+## True isolation: one sandbox per detached session
+
+A detached session that runs in the same Freehand shares one process, one `/tmp`, one HOME and one set of
+file descriptors with every other detached session. A turn that writes `/tmp/feed.db` collides with another
+turn doing the same, and a crash takes every background session with it. The answer is the sandbox this desk
+already runs Freehand in: **one bubblewrap sandbox per detached session**.
+
+### What `daemon.ensure` gives us, and what it does not
+
+`daemon.ensure(cwd)` starts `python -m freehand web --daemon` with `start_new_session=True` and records one
+server in `~/.freehand/web.json`, replacing an older build when it is idle. That is one server for the whole
+home, so it cannot be the isolation unit. The per-session daemon needs three changes:
+
+1. **Its own state file.** `read_state()` reads a fixed path; a session daemon writes
+   `~/.freehand/sessions/<id>/.state/daemon.json` instead, so two daemons do not overwrite each other's
+   address. (`--state PATH`, threaded through `ensure`, `ping` and `_call`.)
+2. **Its own `/tmp` and HOME.** The sandbox gives each session a tmpfs, so a benchmark's scratch database,
+   a build tree and a cache belong to that session alone.
+3. **Its own PID namespace.** A session's processes are invisible to another session's, and `pkill -f` in one
+   cannot reach the other.
+
+### The sandbox a detached session gets
+
+The same view `freehand-bubblewrap` builds, per session:
+
+- **Writable:** the session's own directory, `~/.freehand`, and each `--rw` path.
+- **Read-only:** `/usr`, `/etc`, `/nix`, the toolchains, the D-Bus and systemd sockets.
+- **Absent:** other sessions' directories, `~/.ssh`, the Bao credentials unless `--bao` is asked for.
+- **Its own:** `/tmp`, PIDs, IPC and UTS namespaces. `--host-pids` when a session must profile the host.
+- **Root through the broker:** `sudo` inside is the stand-in that sends checked requests to
+  ` freehand-root@<id>.service`, so a session can install a unit or run bpftrace without being root.
+
+### The commands
+
+    freehand detach [--sandbox]        # run this session on, in its own sandbox
+    freehand sessiond list             # the sandboxes: id, state, uptime, what they hold
+    freehand fg ID                     # the view swaps; the sandbox keeps running either way
+    freehand sessiond end ID           # end one sandbox; the session and its transcript stay
+
+A swap is a view change and costs nothing: the sandbox, the running turn and the journal stay where they
+are. Ending a sandbox is the only destructive operation, and it ends the process, not the session.
+
+### The costs, stated plainly
+
+- **Memory.** A Freehand server is a process; N detached sessions are N processes, roughly 100–200 MB each.
+  The cap is a knob (`FREEHAND_SESSIOND_MAX`, default 4) and the oldest idle one ends first, on the same
+  rule the daemon already uses for an idle server.
+- **Startup.** A sandbox starts in well under a second; the server inside it takes seconds. A swap that
+  brings a *stopped* session to the foreground pays that, and a swap between two running ones pays nothing.
+- **What isolation does not buy.** Two sessions in the same folder still share those files — that is what a
+  fork is for. Isolation is about processes, `/tmp`, crashes and credentials, not about the working tree.
+
+### Failure modes worth naming
+
+- **A sandbox that cannot start** (no bubblewrap, or the home is gone) must fall back to the shared daemon
+  and say so, not fail the detach silently.
+- **A session that outlives its sandbox** — the machine restarted — leaves a session whose state says
+  running. `sessiond list` reports it as *dead* rather than pretending, and `fg` on it opens the journal at
+  the last turn.
+- **Credentials.** `--bao` per session, not per home: a background session that mints GitHub tokens should
+  be the one that has them, and the others should not.
